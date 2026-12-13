@@ -1,0 +1,142 @@
+name: Build & Release Marimo Portable (Windows / macOS / Linux)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: windows-x86_64
+            artifact_name: marimo-portable-launcher-windows-x86_64
+          - os: ubuntu-latest
+            label: linux-x86_64
+            artifact_name: marimo-portable-launcher-linux-x86_64
+          - os: macos-latest
+            label: macos-arm64
+            artifact_name: marimo-portable-launcher-macos-arm64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config curl
+
+      # ป้องกันปัญหาไฟล์ .sh ติด CRLF (\r\n) และไม่มีสิทธิ์ execute เมื่อ commit จาก Windows
+      - name: Normalize shell scripts (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          python3 -c '
+          import pathlib
+          for p in pathlib.Path("scripts").glob("*.sh"):
+              p.write_bytes(p.read_bytes().replace(b"\r\n", b"\n"))
+          '
+          chmod +x scripts/setup_runtime.sh scripts/pack_binary.sh
+
+      - name: Run Python helper unit tests (Unix)
+        if: runner.os != 'Windows'
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Run Python helper unit tests (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: python -m unittest discover -s tests -v
+
+      - name: Run Rust unit tests
+        run: cargo test
+
+      - name: Setup Python + Marimo Runtime (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\scripts\setup_runtime.ps1 -ForceRuntime
+
+      - name: Setup Python + Marimo Runtime (macOS / Linux)
+        if: runner.os != 'Windows'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ./scripts/setup_runtime.sh --force-runtime
+
+      - name: Build Rust release binary
+        run: cargo build --release
+
+      - name: Pack binary (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\scripts\pack_binary.ps1
+          New-Item -ItemType Directory -Force -Path release_assets | Out-Null
+          Copy-Item -LiteralPath "dist\marimo-portable-launcher.exe" -Destination "release_assets\${{ matrix.artifact_name }}.exe"
+
+      - name: Pack binary (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          ./scripts/pack_binary.sh
+          mkdir -p release_assets
+          tar -czf "release_assets/${{ matrix.artifact_name }}.tar.gz" -C dist marimo-portable-launcher
+
+      - name: Pack bundle (macOS Sidecar)
+        if: runner.os == 'macOS'
+        run: |
+          ./scripts/pack_binary.sh
+          mkdir -p release_assets
+          tar -czf "release_assets/${{ matrix.artifact_name }}.tar.gz" -C dist .
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: release_assets/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Create GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all_artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: all_artifacts
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            all_artifacts/*

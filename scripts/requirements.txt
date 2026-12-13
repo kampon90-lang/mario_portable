@@ -1,0 +1,36 @@
+# Pre-installed libraries for marimo-portable-launcher
+# ทุกไลบรารีถูกติดตั้งไว้ล่วงหน้าแบบ Offline แต่จะไม่ autoload อัตโนมัติ
+# ผู้ใช้เลือกพิมพ์ import เองใน Cell ตามต้องการ เช่น:
+#   import polars as pl
+#   import duckdb
+#   import etl_helpers as etl
+
+# --- Marimo Notebook + SQL (DuckDB) + Autocomplete/LSP ---
+marimo[sql,lsp]
+duckdb
+sqlglot
+jedi
+python-lsp-server
+python-lsp-ruff
+ruff
+
+# --- Core Data & ETL ---
+polars
+pandas
+numpy
+pyarrow
+fastexcel
+openpyxl
+xlsxwriter
+
+# --- Visualization & GIS ---
+altair
+matplotlib
+geopandas
+
+# --- Statistics, ML & Epidemiology ---
+scipy
+scikit-learn
+statsmodels
+epiweeks
+networkx

@@ -1,0 +1,8 @@
+/target
+/dist
+/assets
+/.runtime_build
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store

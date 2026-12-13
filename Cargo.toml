@@ -1,0 +1,13 @@
+[package]
+name = "marimo-portable-launcher"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+tar = "0.4"
+zstd = "0.14"
+
+[profile.release]
+opt-level = 3
+strip = true
+lto = "thin"

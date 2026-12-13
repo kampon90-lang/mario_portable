@@ -165,10 +165,17 @@ for root, dirs, files in os.walk(python_dir, topdown=True):
         throw "Failed to prune runtime files"
     }
 
-    Write-Host "=== [5/6] Verifying Marimo + DuckDB + Polars + LSP + etl_helpers ==="
-    & "$PythonBin" -I -B -X utf8 -c "import marimo, duckdb, polars as pl, pyarrow, geopandas, jedi, pylsp, etl_helpers; print('Verified Marimo:', marimo.__version__, '| Polars:', pl.__version__, '| DuckDB:', duckdb.__version__)"
-    if ($LASTEXITCODE -ne 0) {
-        throw "Runtime verification failed"
+    Write-Host "=== [5/6] Verifying Marimo + DuckDB + Polars + Node.js + LSP (pylsp/ruff/ty) + etl_helpers ==="
+    $OldPath = $env:PATH
+    try {
+        $env:PATH = "$(Join-Path $PythonDir 'Scripts');$(Join-Path $SitePackages 'nodejs_wheel');$PythonDir;$env:SystemRoot\System32"
+        & "$PythonBin" -I -B -X utf8 -c "import shutil, subprocess, marimo, duckdb, polars as pl, pyarrow, geopandas, jedi, pylsp, etl_helpers; node = shutil.which('node'); ty = shutil.which('ty'); ruff = shutil.which('ruff'); assert node, 'node binary missing on PATH'; assert ty, 'ty binary missing on PATH'; assert ruff, 'ruff binary missing on PATH'; nv = subprocess.check_output([node, '--version'], text=True).strip(); tv = subprocess.check_output([ty, '--version'], text=True).strip(); print('Verified Marimo:', marimo.__version__, '| Polars:', pl.__version__, '| DuckDB:', duckdb.__version__, '| Node:', nv, '|', tv)"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Runtime verification failed"
+        }
+    }
+    finally {
+        $env:PATH = $OldPath
     }
 
     Write-Host "=== [6/6] Compressing runtime to assets/runtime.tar.zst ==="

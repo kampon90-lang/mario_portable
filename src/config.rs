@@ -6,15 +6,24 @@ use std::{
     process::Command,
 };
 
-const DEFAULT_MARIMO_TOML: &str = r#"# Isolated config managed by marimo-portable-launcher
+const CONFIG_SCHEMA_VERSION: &str = "2";
+
+const DEFAULT_MARIMO_TOML: &str = r#"# Isolated config managed by marimo-portable-launcher (schema v2)
 # ไม่ยุ่งกับ ~/.marimo.toml หรือ Environment ของเครื่องหลัก
 
 [display]
 theme = "dark"
 
+[formatting]
+line_length = 100
+
 [completion]
 activate_on_typing = true
 copilot = false
+
+[diagnostics]
+enabled = true
+sql_linter = true
 
 [language_servers.pylsp]
 enabled = true
@@ -25,6 +34,9 @@ enable_pydocstyle = false
 enable_pylint = false
 enable_pyflakes = false
 
+[language_servers.ty]
+enabled = true
+
 [runtime]
 auto_instantiate = true
 auto_reload = "off"
@@ -34,7 +46,13 @@ watcher_on_save = "lazy"
 [save]
 autosave = "after_delay"
 autosave_delay = 1000
-format_on_save = false
+format_on_save = true
+
+[keymap]
+preset = "default"
+
+[keymap.overrides]
+"cell.format" = "Alt-f"
 
 [package_management]
 manager = "pip"
@@ -76,9 +94,20 @@ pub(crate) fn ensure_isolated_dirs(cache_root: &Path, reset_config: bool) -> Res
     }
 
     let marimo_toml = marimo_cfg_dir.join("marimo.toml");
-    if reset_config || !marimo_toml.is_file() {
+    let version_marker = marimo_cfg_dir.join(".launcher_config_version");
+    let current_ver = fs::read_to_string(&version_marker)
+        .ok()
+        .map(|s| s.trim().to_string());
+    let needs_upgrade = current_ver.as_deref() != Some(CONFIG_SCHEMA_VERSION);
+
+    if reset_config || !marimo_toml.is_file() || needs_upgrade {
+        if marimo_toml.is_file() && !reset_config && needs_upgrade {
+            let backup = marimo_cfg_dir.join("marimo.toml.bak");
+            let _ = fs::copy(&marimo_toml, &backup);
+        }
         fs::write(&marimo_toml, DEFAULT_MARIMO_TOML.as_bytes())
             .map_err(|e| format!("เขียนไฟล์คอนฟิก {} ไม่สำเร็จ: {e}", marimo_toml.display()))?;
+        let _ = fs::write(&version_marker, CONFIG_SCHEMA_VERSION.as_bytes());
     }
 
     Ok(IsolatedDirs {
@@ -119,7 +148,8 @@ fn is_host_python_env_path(path: &Path) -> bool {
     false
 }
 
-/// สร้าง PATH แบบแยกขาด: นำโฟลเดอร์ Python/Scripts ของ Runtime ขึ้นหน้าสุด และกรอง Python/Conda ของเครื่องหลักออก
+/// สร้าง PATH แบบแยกขาด: นำโฟลเดอร์ Python/Scripts และ Node.js ที่ฝังไว้ขึ้นหน้าสุด
+/// และกรอง Python/Conda ของเครื่องหลักออก
 pub(crate) fn build_isolated_path(runtime_dir: &Path, existing_path: Option<&OsString>) -> OsString {
     let python_root = runtime_dir.join("python");
     let mut entries: Vec<PathBuf> = Vec::new();
@@ -127,6 +157,12 @@ pub(crate) fn build_isolated_path(runtime_dir: &Path, existing_path: Option<&OsS
     #[cfg(windows)]
     {
         entries.push(python_root.join("Scripts"));
+        entries.push(
+            python_root
+                .join("Lib")
+                .join("site-packages")
+                .join("nodejs_wheel"),
+        );
         entries.push(python_root.join("Library").join("bin"));
         entries.push(python_root);
     }
@@ -134,6 +170,22 @@ pub(crate) fn build_isolated_path(runtime_dir: &Path, existing_path: Option<&OsS
     #[cfg(not(windows))]
     {
         entries.push(python_root.join("bin"));
+        let lib_dir = python_root.join("lib");
+        if let Ok(read_dir) = fs::read_dir(&lib_dir) {
+            for entry in read_dir.flatten() {
+                let p = entry.path();
+                if p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.starts_with("python"))
+                    .unwrap_or(false)
+                {
+                    let node_bin = p.join("site-packages").join("nodejs_wheel").join("bin");
+                    if node_bin.is_dir() {
+                        entries.push(node_bin);
+                    }
+                }
+            }
+        }
     }
 
     if let Some(raw_path) = existing_path {
@@ -218,5 +270,15 @@ mod tests {
         let list: Vec<PathBuf> = env::split_paths(&res).collect();
         assert!(list[0].starts_with(rt));
         assert!(!list.iter().any(|p| p.to_string_lossy().contains("anaconda3")));
+    }
+
+    #[test]
+    fn default_config_contains_formatting_keymap_and_lsp() {
+        assert!(DEFAULT_MARIMO_TOML.contains("theme = \"dark\""));
+        assert!(DEFAULT_MARIMO_TOML.contains("line_length = 100"));
+        assert!(DEFAULT_MARIMO_TOML.contains("format_on_save = true"));
+        assert!(DEFAULT_MARIMO_TOML.contains("\"cell.format\" = \"Alt-f\""));
+        assert!(DEFAULT_MARIMO_TOML.contains("[diagnostics]"));
+        assert!(DEFAULT_MARIMO_TOML.contains("[language_servers.ty]"));
     }
 }

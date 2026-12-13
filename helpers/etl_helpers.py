@@ -14,8 +14,10 @@ import decimal
 import html as _html
 import io
 import json
+import keyword
 import math
 import pathlib
+import re
 from typing import Any
 
 _MAP_PALETTE = [
@@ -837,7 +839,167 @@ def plot_epicurve(
     )
 
 
+
+
+# ======================== COLUMN AUTOCOMPLETE HELPER ========================
+
+def _sanitize_attr_name(col_name: str, used: set[str]) -> str:
+    raw = str(col_name).strip()
+    if raw.isidentifier() and not keyword.iskeyword(raw) and not raw.startswith("_"):
+        cand = raw
+    else:
+        cleaned = re.sub(r"\W+", "_", raw, flags=re.UNICODE).strip("_")
+        if not cleaned or cleaned[0].isdigit() or keyword.iskeyword(cleaned) or cleaned.startswith("_"):
+            cleaned = f"c_{cleaned}" if cleaned else "c_col"
+        cand = cleaned
+
+    if cand not in used:
+        return cand
+    suffix = 2
+    while f"{cand}_{suffix}" in used:
+        suffix += 1
+    return f"{cand}_{suffix}"
+
+
+def _extract_columns_and_dtypes(obj) -> tuple[list[str], dict[str, str]]:
+    try:
+        import polars as pl
+    except ImportError:
+        pl = None
+
+    if pl is not None and isinstance(obj, pl.LazyFrame):
+        schema = obj.collect_schema()
+        names = list(schema.names())
+        dtypes = {str(n): str(dt) for n, dt in zip(names, schema.dtypes())}
+        return [str(n) for n in names], dtypes
+
+    if hasattr(obj, "columns"):
+        names = [str(c) for c in obj.columns]
+        dtypes: dict[str, str] = {}
+        raw_dtypes = getattr(obj, "dtypes", None)
+        if raw_dtypes is not None:
+            try:
+                if hasattr(raw_dtypes, "items"):
+                    dtypes = {str(k): str(v) for k, v in raw_dtypes.items()}
+                else:
+                    dtypes = {str(n): str(dt) for n, dt in zip(names, raw_dtypes)}
+            except Exception:
+                dtypes = {}
+        return names, dtypes
+
+    if isinstance(obj, dict):
+        names = [str(k) for k in obj.keys()]
+        return names, {str(k): str(v) for k, v in obj.items()}
+
+    if isinstance(obj, (list, tuple)):
+        names = [str(c) for c in obj]
+        return names, {}
+
+    raise TypeError(
+        "cols() รองรับ Polars DataFrame/LazyFrame, Pandas/GeoPandas DataFrame, list หรือ dict ของชื่อคอลัมน์"
+    )
+
+
+class ColumnNamespace:
+    """
+    ตัวช่วยเลือกชื่อคอลัมน์ด้วย Autocomplete แทนการพิมพ์ double quote ใน pl.col("...")
+
+    ตัวอย่างการใช้งาน:
+        c = etl.cols(df)
+        df.filter(c.monthly_income > 10_000).select(c.farm_id, c.ตำบล)
+
+    - ชื่อคอลัมน์ที่เป็นตัวแปร Python ได้ (ทั้งอังกฤษและไทย) จะเข้าถึงได้ตรงๆ เช่น c.farm_id, c.ตำบล
+    - ชื่อคอลัมน์ที่มีเว้นวรรคหรือสัญลักษณ์พิเศษ (เช่น "share_%") จะถูกแปลงเป็น c.share_ พร้อมเก็บชื่อเดิมไว้ใน pl.col("share_%")
+    - เรียก c["ชื่อคอลัมน์เดิม"] ได้ทุกกรณี และไม่มีเมธอดสาธารณะชื่อซ้ำกับชื่อคอลัมน์ทั่วไป
+    """
+
+    def __init__(self, df_or_cols):
+        import polars as pl
+
+        names, dtypes = _extract_columns_and_dtypes(df_or_cols)
+        mapping: dict[str, str] = {}
+        reverse_mapping: dict[str, str] = {}
+        used: set[str] = set()
+
+        for orig in names:
+            attr = _sanitize_attr_name(orig, used)
+            used.add(attr)
+            mapping[attr] = orig
+            reverse_mapping[orig] = attr
+            # ตั้งเป็น instance attribute จริงใน __dict__ เพื่อให้ Jedi / pylsp / Marimo autocomplete มองเห็นครบทุกคอลัมน์
+            self.__dict__[attr] = pl.col(orig)
+
+        self.__dict__["_columns"] = tuple(names)
+        self.__dict__["_dtypes"] = dtypes
+        self.__dict__["_mapping"] = mapping
+        self.__dict__["_reverse_mapping"] = reverse_mapping
+
+    def __getitem__(self, key: str):
+        import polars as pl
+
+        mapping = self.__dict__["_mapping"]
+        if key in self.__dict__["_reverse_mapping"]:
+            return pl.col(key)
+        if key in mapping:
+            return pl.col(mapping[key])
+        raise KeyError(f"ไม่พบคอลัมน์ '{key}' (คอลัมน์ที่มี: {list(self.__dict__['_columns'])})")
+
+    def __contains__(self, key: object) -> bool:
+        return key in self.__dict__["_reverse_mapping"] or key in self.__dict__["_mapping"]
+
+    def __len__(self) -> int:
+        return len(self.__dict__["_columns"])
+
+    def __iter__(self):
+        import polars as pl
+
+        for orig in self.__dict__["_columns"]:
+            yield pl.col(orig)
+
+    def __dir__(self) -> list[str]:
+        return list(self.__dict__["_mapping"].keys())
+
+    def __repr__(self) -> str:
+        attrs = list(self.__dict__["_mapping"].keys())
+        preview = ", ".join(attrs[:12])
+        more = f", ... (+{len(attrs) - 12})" if len(attrs) > 12 else ""
+        return f"ColumnNamespace({len(attrs)} cols: {preview}{more})"
+
+    def _repr_html_(self) -> str:
+        mapping = self.__dict__["_mapping"]
+        dtypes = self.__dict__["_dtypes"]
+        rows_html = []
+        for attr, orig in mapping.items():
+            dt = dtypes.get(orig, "")
+            rows_html.append(
+                "<tr>"
+                f"<td style='padding:4px 10px;font-family:monospace;color:#38bdf8;'>c.{_html.escape(attr)}</td>"
+                f"<td style='padding:4px 10px;font-family:monospace;'>{_html.escape(orig)}</td>"
+                f"<td style='padding:4px 10px;font-family:monospace;opacity:0.8;'>{_html.escape(dt)}</td>"
+                "</tr>"
+            )
+        body = "".join(rows_html)
+        return (
+            "<div style='max-height:320px;overflow:auto;border:1px solid #334155;border-radius:8px;'>"
+            "<table style='width:100%;border-collapse:collapse;font-size:13px;'>"
+            "<thead><tr style='border-bottom:1px solid #334155;text-align:left;'>"
+            "<th style='padding:6px 10px;'>Autocomplete Attribute</th>"
+            "<th style='padding:6px 10px;'>Original Column (pl.col)</th>"
+            "<th style='padding:6px 10px;'>Dtype</th>"
+            "</tr></thead>"
+            f"<tbody>{body}</tbody>"
+            "</table></div>"
+        )
+
+
+def cols(df) -> ColumnNamespace:
+    """สร้างตัวช่วย Autocomplete ชื่อคอลัมน์สำหรับ Polars เช่น `c = etl.cols(df)` แล้วพิมพ์ `c.`"""
+    return ColumnNamespace(df)
+
+
 __all__ = [
+    "ColumnNamespace",
+    "cols",
     "MapView",
     "read_csv_encoded",
     "to_geodf",

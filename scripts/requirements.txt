@@ -5,7 +5,7 @@
 #   import duckdb
 #   import etl_helpers as etl
 
-# --- Marimo Notebook + SQL (DuckDB) + Autocomplete/LSP ---
+# --- Marimo Notebook + SQL (DuckDB) + Full Offline LSP (Node.js + pylsp + ruff + ty) ---
 marimo[sql,lsp]
 duckdb
 sqlglot
@@ -13,6 +13,8 @@ jedi
 python-lsp-server
 python-lsp-ruff
 ruff
+ty
+nodejs-wheel
 
 # --- Core Data & ETL ---
 polars

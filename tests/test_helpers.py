@@ -74,5 +74,88 @@ class TestEtlHelpers(unittest.TestCase):
                 sys.modules.pop("polars", None)
 
 
+    def test_cols_helper_autocomplete_thai_messy_and_lazy(self):
+        added_stub = False
+        if "polars" not in sys.modules:
+            try:
+                importlib.import_module("polars")
+            except ImportError:
+                stub = types.ModuleType("polars")
+
+                class _FakeExpr:
+                    def __init__(self, name):
+                        self.name = name
+
+                class _FakeDF:
+                    def __init__(self, cols_list, dtypes_list=None):
+                        self.columns = list(cols_list)
+                        self.dtypes = list(dtypes_list or ["String"] * len(cols_list))
+
+                class _FakeSchema:
+                    def __init__(self, cols_list):
+                        self._c = list(cols_list)
+
+                    def names(self):
+                        return self._c
+
+                    def dtypes(self):
+                        return ["Int64"] * len(self._c)
+
+                class _FakeLazyFrame:
+                    def __init__(self, cols_list):
+                        self._c = list(cols_list)
+
+                    def collect_schema(self):
+                        return _FakeSchema(self._c)
+
+                stub.col = lambda name: _FakeExpr(name)
+                stub.DataFrame = _FakeDF
+                stub.LazyFrame = _FakeLazyFrame
+                sys.modules["polars"] = stub
+                added_stub = True
+
+        try:
+            import polars as pl
+
+            sample_cols = [
+                "farm_id",
+                "ตำบล",
+                "monthly share %",
+                "2026-Q1",
+                "class",
+                "items",
+                "a-b",
+                "a b",
+            ]
+            c = etl.cols(sample_cols)
+            self.assertEqual(len(c), len(sample_cols))
+            self.assertIn("farm_id", dir(c))
+            self.assertIn("ตำบล", dir(c))
+            self.assertIn("monthly_share", dir(c))
+            self.assertIn("c_2026_Q1", dir(c))
+            self.assertIn("c_class", dir(c))
+            self.assertIn("items", dir(c))
+            self.assertIn("a_b", dir(c))
+            self.assertIn("a_b_2", dir(c))
+            self.assertTrue("monthly share %" in c)
+            self.assertTrue("monthly_share" in c)
+            # __getitem__ works with both original and sanitized names
+            self.assertIsNotNone(c["monthly share %"])
+            self.assertIsNotNone(c["monthly_share"])
+            self.assertEqual(len(list(c)), len(sample_cols))
+            html = c._repr_html_()
+            self.assertIn("c.ตำบล", html)
+            self.assertIn("monthly share %", html)
+
+            if hasattr(pl, "LazyFrame") and not added_stub:
+                lf = pl.DataFrame({"x": [1], "ยอดรวม": [2]}).lazy()
+                cl = etl.cols(lf)
+                self.assertIn("x", dir(cl))
+                self.assertIn("ยอดรวม", dir(cl))
+        finally:
+            if added_stub:
+                sys.modules.pop("polars", None)
+
+
 if __name__ == "__main__":
     unittest.main()

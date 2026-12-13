@@ -21,7 +21,7 @@ def _():
 
 
 @app.cell
-def _(pl):
+def _(etl, pl):
     df = pl.DataFrame(
         {
             "ตำบล": ["ดอนยายหนู", "ดอนยายหนู", "กุยบุรี", "สามกระทาย"],
@@ -31,8 +31,9 @@ def _(pl):
             "LONG": [99.9370, 99.9412, 99.8560, 99.8920],
         }
     )
-    df
-    return (df,)
+    c = etl.cols(df)
+    df.filter(c.โคเนื้อ >= 5).select(c.ตำบล, c.โคเนื้อ, c.ไก่พื้นเมือง)
+    return c, df
 
 
 @app.cell

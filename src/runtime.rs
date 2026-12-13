@@ -240,21 +240,43 @@ pub(crate) fn python_binary_path(runtime_dir: &Path) -> PathBuf {
 }
 
 #[cfg(unix)]
-fn ensure_unix_executable_permissions(runtime_dir: &Path) -> Result<(), String> {
+fn chmod_dir_executables(dir: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
 
-    let bin_dir = runtime_dir.join("python").join("bin");
-    if bin_dir.exists() {
-        let entries =
-            fs::read_dir(&bin_dir).map_err(|e| format!("อ่านโฟลเดอร์ python/bin ไม่สำเร็จ: {e}"))?;
+    if !dir.exists() {
+        return Ok(());
+    }
+    let entries = fs::read_dir(dir)
+        .map_err(|e| format!("อ่านโฟลเดอร์ {} ไม่สำเร็จ: {e}", dir.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            if let Ok(meta) = fs::metadata(&path) {
+                let mut perms = meta.permissions();
+                perms.set_mode(0o755);
+                let _ = fs::set_permissions(&path, perms);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn ensure_unix_executable_permissions(runtime_dir: &Path) -> Result<(), String> {
+    let python_root = runtime_dir.join("python");
+    chmod_dir_executables(&python_root.join("bin"))?;
+
+    let lib_dir = python_root.join("lib");
+    if let Ok(entries) = fs::read_dir(&lib_dir) {
         for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() {
-                if let Ok(meta) = fs::metadata(&path) {
-                    let mut perms = meta.permissions();
-                    perms.set_mode(0o755);
-                    let _ = fs::set_permissions(&path, perms);
-                }
+            let p = entry.path();
+            if p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.starts_with("python"))
+                .unwrap_or(false)
+            {
+                let node_bin = p.join("site-packages").join("nodejs_wheel").join("bin");
+                let _ = chmod_dir_executables(&node_bin);
             }
         }
     }

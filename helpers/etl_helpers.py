@@ -18,7 +18,11 @@ import keyword
 import math
 import pathlib
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    import polars as pl
 
 _MAP_PALETTE = [
     "#38bdf8",
@@ -934,7 +938,10 @@ class ColumnNamespace:
         self.__dict__["_mapping"] = mapping
         self.__dict__["_reverse_mapping"] = reverse_mapping
 
-    def __getitem__(self, key: str):
+    if TYPE_CHECKING:
+        def __getattr__(self, name: str) -> pl.Expr: ...
+
+    def __getitem__(self, key: str) -> pl.Expr:
         import polars as pl
 
         mapping = self.__dict__["_mapping"]
@@ -950,7 +957,7 @@ class ColumnNamespace:
     def __len__(self) -> int:
         return len(self.__dict__["_columns"])
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[pl.Expr]:
         import polars as pl
 
         for orig in self.__dict__["_columns"]:

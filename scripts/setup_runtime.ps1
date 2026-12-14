@@ -165,11 +165,11 @@ for root, dirs, files in os.walk(python_dir, topdown=True):
         throw "Failed to prune runtime files"
     }
 
-    Write-Host "=== [5/6] Verifying Marimo + DuckDB + Polars + Node.js + LSP (pylsp/ruff/ty) + etl_helpers ==="
+    Write-Host "=== [5/6] Verifying Marimo + DuckDB + Polars + Node.js + Pyrefly LSP + Ruff + etl_helpers ==="
     $OldPath = $env:PATH
     try {
         $env:PATH = "$(Join-Path $PythonDir 'Scripts');$(Join-Path $SitePackages 'nodejs_wheel');$PythonDir;$env:SystemRoot\System32"
-        & "$PythonBin" -I -B -X utf8 -c "import shutil, subprocess, marimo, duckdb, polars as pl, pyarrow, geopandas, jedi, pylsp, etl_helpers; node = shutil.which('node'); ty = shutil.which('ty'); ruff = shutil.which('ruff'); assert node, 'node binary missing on PATH'; assert ty, 'ty binary missing on PATH'; assert ruff, 'ruff binary missing on PATH'; nv = subprocess.check_output([node, '--version'], text=True).strip(); tv = subprocess.check_output([ty, '--version'], text=True).strip(); print('Verified Marimo:', marimo.__version__, '| Polars:', pl.__version__, '| DuckDB:', duckdb.__version__, '| Node:', nv, '|', tv)"
+        & "$PythonBin" -I -B -X utf8 -c "import shutil, subprocess, marimo, duckdb, polars as pl, pyarrow, geopandas, jedi, etl_helpers; node = shutil.which('node'); pf = shutil.which('pyrefly'); ruff = shutil.which('ruff'); assert node, 'node binary missing on PATH'; assert pf, 'pyrefly binary missing on PATH'; assert ruff, 'ruff binary missing on PATH'; nv = subprocess.check_output([node, '--version'], text=True).strip(); pfv = subprocess.check_output([pf, '--version'], text=True).strip(); rv = subprocess.check_output([ruff, '--version'], text=True).strip(); c = etl_helpers.cols(pl.DataFrame({'a': [1]})); assert 'a' in dir(c); print('Verified Marimo:', marimo.__version__, '| Polars:', pl.__version__, '| DuckDB:', duckdb.__version__, '| Node:', nv, '|', pfv, '|', rv)"
         if ($LASTEXITCODE -ne 0) {
             throw "Runtime verification failed"
         }

@@ -6,9 +6,9 @@ use std::{
     process::Command,
 };
 
-const CONFIG_SCHEMA_VERSION: &str = "2";
+const CONFIG_SCHEMA_VERSION: &str = "3";
 
-const DEFAULT_MARIMO_TOML: &str = r#"# Isolated config managed by marimo-portable-launcher (schema v2)
+const DEFAULT_MARIMO_TOML: &str = r#"# Isolated config managed by marimo-portable-launcher (schema v3 - pyrefly)
 # ไม่ยุ่งกับ ~/.marimo.toml หรือ Environment ของเครื่องหลัก
 
 [display]
@@ -26,15 +26,12 @@ enabled = true
 sql_linter = true
 
 [language_servers.pylsp]
-enabled = true
-enable_mypy = false
-enable_ruff = true
-enable_flake8 = false
-enable_pydocstyle = false
-enable_pylint = false
-enable_pyflakes = false
+enabled = false
 
 [language_servers.ty]
+enabled = false
+
+[language_servers.pyrefly]
 enabled = true
 
 [runtime]
@@ -45,8 +42,8 @@ watcher_on_save = "lazy"
 
 [save]
 autosave = "after_delay"
-autosave_delay = 1000
-format_on_save = true
+autosave_delay = 3000
+format_on_save = false
 
 [keymap]
 preset = "default"
@@ -273,12 +270,15 @@ mod tests {
     }
 
     #[test]
-    fn default_config_contains_formatting_keymap_and_lsp() {
+    fn default_config_uses_pyrefly_and_smooth_autosave() {
         assert!(DEFAULT_MARIMO_TOML.contains("theme = \"dark\""));
         assert!(DEFAULT_MARIMO_TOML.contains("line_length = 100"));
-        assert!(DEFAULT_MARIMO_TOML.contains("format_on_save = true"));
+        assert!(DEFAULT_MARIMO_TOML.contains("autosave_delay = 3000"));
+        assert!(DEFAULT_MARIMO_TOML.contains("format_on_save = false"));
         assert!(DEFAULT_MARIMO_TOML.contains("\"cell.format\" = \"Alt-f\""));
         assert!(DEFAULT_MARIMO_TOML.contains("[diagnostics]"));
-        assert!(DEFAULT_MARIMO_TOML.contains("[language_servers.ty]"));
+        assert!(DEFAULT_MARIMO_TOML.contains("[language_servers.pyrefly]\nenabled = true"));
+        assert!(DEFAULT_MARIMO_TOML.contains("[language_servers.pylsp]\nenabled = false"));
+        assert!(DEFAULT_MARIMO_TOML.contains("[language_servers.ty]\nenabled = false"));
     }
 }

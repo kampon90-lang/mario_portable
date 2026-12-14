@@ -15,7 +15,7 @@
   - ล้างตัวแปรแวดล้อมของเครื่องหลัก (`PYTHONPATH`, `PYTHONHOME`, `VIRTUAL_ENV`, `CONDA_*`, `UV_*`, `PIP_*`, `JUPYTER_*`, `MARIMO_CONFIG_PATH`) และกรอง Python/Conda ของเครื่องหลักออกจาก `PATH`
   - แยกโฟลเดอร์ Config/Cache (`marimo.toml`, Matplotlib, Ruff, Jedi, IPython) ไว้ภายใต้ Cache เฉพาะของโปรแกรม ไม่แตะ `~/.marimo.toml` หรือ Python ของเครื่องหลัก
 - **Pre-installed Libraries (No Autoload):** ติดตั้งไลบรารีสาย Data / SQL / GIS / สถิติ ไว้ครบในตัว **แต่ไม่ autoload อัตโนมัติ** ผู้ใช้เลือก `import` เฉพาะสิ่งที่ใช้ในแต่ละ Cell ได้เอง
-- **Full Offline LSP & Auto-Format ในตัว:** ฝัง **Node.js (`nodejs-wheel`)** + **`pylsp` + `ruff` + `ty` (Astral Type Checker)** เปิด Diagnostics แจ้งเตือนพิมพ์ผิดแบบเรียลไทม์, ตั้ง `format_on_save = true` (`line_length = 100`), คีย์ลัด **`Alt + F`** จัดโค้ด พร้อม **DuckDB SQL Cell**
+- **Fast Rust LSP (`pyrefly`) & On-Demand Format (`ruff`):** ใช้เอนจิน **`pyrefly`** (ภาษา Rust จาก Meta) ตัวเดียวแทน `pylsp` สำหรับ Autocomplete, Hover Docstring, Go-to-Definition และ Diagnostics พร้อมฝัง **Node.js (`nodejs-wheel`)**, ปรับ `autosave_delay = 3000` และปิด `format_on_save` เพื่อไม่ให้สะดุดระหว่างพิมพ์ (กด **`Alt + F`** จัดโค้ดด้วย `ruff`, `line_length = 100`) และ **DuckDB SQL Cell**
 - **Runtime Integrity (SHA-256):** ตรวจสอบความถูกต้องของ `runtime.tar.zst` ด้วย Pure-Rust SHA-256 (FIPS 180-4) แบบ Streaming ระหว่างแตกไฟล์ครั้งแรก
 - **Optional Domain Helpers (`etl_helpers`):** รวมเครื่องมืออ่าน CSV ภาษาไทย (`cp874`), แผนที่ Leaflet ออฟไลน์ และชุดวิเคราะห์ทางระบาดวิทยาแบบ Lazy Import
 
@@ -71,7 +71,7 @@
 
 | หมวดหมู่ | แพ็กเกจ |
 | :--- | :--- |
-| **Notebook, SQL & LSP** | `marimo[sql,lsp]`, `duckdb`, `sqlglot`, `jedi`, `python-lsp-server`, `python-lsp-ruff`, `ruff`, `ty`, `nodejs-wheel` |
+| **Notebook, SQL & LSP** | `marimo[sql]`, `duckdb`, `sqlglot`, `jedi`, `pyrefly`, `ruff`, `nodejs-wheel` |
 | **Data & ETL** | `polars`, `pandas`, `numpy`, `pyarrow`, `fastexcel`, `openpyxl`, `xlsxwriter` |
 | **Visualization & GIS** | `altair`, `matplotlib`, `geopandas` |
 | **Statistics, ML & Epi** | `scipy`, `scikit-learn`, `statsmodels`, `epiweeks`, `networkx` |

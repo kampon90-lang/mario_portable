@@ -5,15 +5,13 @@
 #   import duckdb
 #   import etl_helpers as etl
 
-# --- Marimo Notebook + SQL (DuckDB) + Full Offline LSP (Node.js + pylsp + ruff + ty) ---
-marimo[sql,lsp]
+# --- Marimo Notebook + SQL (DuckDB) + Fast Rust LSP (pyrefly) + Kernel Completion (jedi) + Formatter (ruff) ---
+marimo[sql]
 duckdb
 sqlglot
 jedi
-python-lsp-server
-python-lsp-ruff
 ruff
-ty
+pyrefly
 nodejs-wheel
 
 # --- Core Data & ETL ---

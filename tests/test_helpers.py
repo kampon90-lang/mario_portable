@@ -142,6 +142,8 @@ class TestEtlHelpers(unittest.TestCase):
             # __getitem__ works with both original and sanitized names
             self.assertIsNotNone(c["monthly share %"])
             self.assertIsNotNone(c["monthly_share"])
+            with self.assertRaises(AttributeError):
+                _ = c.nonexistent_column_name
             self.assertEqual(len(list(c)), len(sample_cols))
             html = c._repr_html_()
             self.assertIn("c.ตำบล", html)

@@ -112,14 +112,14 @@ rm -rf "${STDLIB_DIR}/test" "${STDLIB_DIR}/tests" "${STDLIB_DIR}/tkinter" "${STD
 find "${PYTHON_DIR}" -type d -name "__pycache__" -prune -exec rm -rf {} +
 find "${PYTHON_DIR}" -type f \( -name "*.pyc" -o -name "*.pyo" -o -name "*.a" \) -delete
 
-echo "=== [5/6] Verifying Marimo + DuckDB + Polars + Node.js + LSP (pylsp/ruff/ty) + etl_helpers ==="
+echo "=== [5/6] Verifying Marimo + DuckDB + Polars + Node.js + Pyrefly LSP + Ruff + etl_helpers ==="
 NODE_BIN_DIR="${SITE_PACKAGES}/nodejs_wheel/bin"
 chmod +x "${PYTHON_DIR}/bin/"* 2>/dev/null || true
 if [[ -d "${NODE_BIN_DIR}" ]]; then
   chmod +x "${NODE_BIN_DIR}/"* 2>/dev/null || true
 fi
 env -i PATH="${PYTHON_DIR}/bin:${NODE_BIN_DIR}:/usr/bin:/bin" HOME="${WORK_DIR}" PYTHONUTF8=1 PYTHONNOUSERSITE=1 \
-  "${PYTHON_BIN}" -I -B -X utf8 -c "import shutil, subprocess, marimo, duckdb, polars as pl, pyarrow, geopandas, jedi, pylsp, etl_helpers; node = shutil.which('node'); ty = shutil.which('ty'); ruff = shutil.which('ruff'); assert node, 'node binary missing on PATH'; assert ty, 'ty binary missing on PATH'; assert ruff, 'ruff binary missing on PATH'; nv = subprocess.check_output([node, '--version'], text=True).strip(); tv = subprocess.check_output([ty, '--version'], text=True).strip(); print('Verified Marimo:', marimo.__version__, '| Polars:', pl.__version__, '| DuckDB:', duckdb.__version__, '| Node:', nv, '|', tv)"
+  "${PYTHON_BIN}" -I -B -X utf8 -c "import shutil, subprocess, marimo, duckdb, polars as pl, pyarrow, geopandas, jedi, etl_helpers; node = shutil.which('node'); pf = shutil.which('pyrefly'); ruff = shutil.which('ruff'); assert node, 'node binary missing on PATH'; assert pf, 'pyrefly binary missing on PATH'; assert ruff, 'ruff binary missing on PATH'; nv = subprocess.check_output([node, '--version'], text=True).strip(); pfv = subprocess.check_output([pf, '--version'], text=True).strip(); rv = subprocess.check_output([ruff, '--version'], text=True).strip(); c = etl_helpers.cols(pl.DataFrame({'a': [1]})); assert 'a' in dir(c); print('Verified Marimo:', marimo.__version__, '| Polars:', pl.__version__, '| DuckDB:', duckdb.__version__, '| Node:', nv, '|', pfv, '|', rv)"
 
 echo "=== [6/6] Compressing runtime to assets/runtime.tar.zst ==="
 "${PYTHON_BIN}" -I -B -X utf8 -c '

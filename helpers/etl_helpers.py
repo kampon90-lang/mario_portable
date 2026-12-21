@@ -18,6 +18,7 @@ import keyword
 import math
 import pathlib
 import re
+import unicodedata
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -133,8 +134,8 @@ class MapView:
         offline = _load_offline_leaflet_assets()
         if offline is not None:
             l_css, l_js, l_heat = offline
-            safe_l_js = l_js.replace("</script", "<\/script")
-            safe_l_heat = l_heat.replace("</script", "<\/script")
+            safe_l_js = l_js.replace("</script", "<\\/script")
+            safe_l_heat = l_heat.replace("</script", "<\\/script")
             head_leaflet = f"<style>{l_css}</style>"
             body_leaflet = f"<script>{safe_l_js}</script>\n<script>{safe_l_heat}</script>"
         else:
@@ -182,7 +183,9 @@ class MapView:
     const darkCanvas = L.gridLayer();
     darkCanvas.createTile = () => {{ const d = document.createElement("div"); d.style.background = "#0f131a"; return d; }};
     const osmTile = L.tileLayer("https://{{s}}.tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png", {{ maxZoom: 19, errorTileUrl: TRANSPARENT_TILE, attribution: "&copy; OpenStreetMap" }});
-    osmTile.addTo(map);
+    const cfg = MAP_DATA.config || {{}};
+    const startOffline = cfg.offline_basemap === true || (cfg.offline_basemap == null && typeof navigator !== "undefined" && navigator.onLine === false);
+    (startOffline ? darkCanvas : osmTile).addTo(map);
     const baseMaps = {{ "OpenStreetMap (Online)": osmTile, "Dark Canvas (Offline)": darkCanvas }};
     const overlays = {{}};
     const bounds = L.latLngBounds([]);
@@ -197,7 +200,6 @@ class MapView:
     }});
 
     const pts = MAP_DATA.points || [];
-    const cfg = MAP_DATA.config || {{}};
     if (pts.length > 0) {{
       const colorMap = new Map();
       let cIdx = 0;
@@ -228,7 +230,10 @@ class MapView:
       }});
 
       grp.addTo(map);
-      overlays["จุดพิกัด (" + pts.length.toLocaleString() + ")"] = grp;
+      const ptsLabel = cfg.total_points && cfg.total_points > pts.length
+        ? "จุดพิกัด (สุ่มแสดง " + pts.length.toLocaleString() + " / " + cfg.total_points.toLocaleString() + ")"
+        : "จุดพิกัด (" + pts.length.toLocaleString() + ")";
+      overlays[ptsLabel] = grp;
 
       if (cfg.heatmap && typeof L.heatLayer === "function") {{
         const hl = L.heatLayer(heatPts, {{ radius: 22, blur: 16, maxZoom: 15 }}).addTo(map);
@@ -276,13 +281,34 @@ class MapView:
 
 # ======================== THAI CSV & GIS HELPERS ========================
 
-def read_csv_encoded(path: str | pathlib.Path, encoding: str = "cp874", **kwargs):
-    """อ่านไฟล์ CSV รหัสภาษาไทย (เช่น cp874 / tis-620) แปลงเป็น UTF-8 เข้า Polars"""
+def read_csv_encoded(
+    path: str | pathlib.Path,
+    encoding: str = "cp874",
+    chunk_size: int = 1024 * 1024,
+    **kwargs,
+):
+    """อ่านไฟล์ CSV รหัสภาษาไทย (เช่น cp874 / tis-620) แปลงเป็น UTF-8 แบบ streaming เข้า Polars"""
+    import os
+    import tempfile
     import polars as pl
 
-    with open(path, "r", encoding=encoding, errors="replace") as fh:
-        raw_bytes = fh.read().encode("utf-8")
-    return pl.read_csv(io.BytesIO(raw_bytes), **kwargs)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", suffix=".csv", delete=False) as tmp_fh:
+            tmp_path = tmp_fh.name
+            with open(path, "r", encoding=encoding, errors="replace", newline="") as src_fh:
+                while True:
+                    chunk = src_fh.read(chunk_size)
+                    if not chunk:
+                        break
+                    tmp_fh.write(chunk.encode("utf-8"))
+        return pl.read_csv(tmp_path, **kwargs)
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 
 def to_geodf(
@@ -469,6 +495,8 @@ def plot_map(
     gdf_layers=None,
     title: str = "",
     height: int = 480,
+    offline_basemap: bool | None = None,
+    max_points: int | None = 20_000,
 ) -> MapView:
     """วาดแผนที่พิกัด Interactive ด้วย Leaflet (แสดงผลใน Marimo โดยตรง และเรียก .save_html() ได้)"""
     import pandas as pd
@@ -562,6 +590,18 @@ def plot_map(
                 pt["size_val"] = _to_float_safe(row.get(actual_size))
             points.append(pt)
 
+    total_points = len(points)
+    if max_points is not None and max_points > 0 and total_points > max_points:
+        import warnings
+
+        step = total_points / max_points
+        points = [points[int(i * step)] for i in range(max_points)]
+        warnings.warn(
+            f"plot_map(): พบจุดพิกัด {total_points:,} จุด เกินขีดจำกัด max_points={max_points:,} — สุ่มแสดง {len(points):,} จุดเพื่อป้องกันเบราว์เซอร์ค้าง (ตั้ง max_points=None หากต้องการแสดงทั้งหมด)",
+            UserWarning,
+            stacklevel=2,
+        )
+
     return MapView(
         {
             "title": title or "",
@@ -573,6 +613,8 @@ def plot_map(
                 "color_col": color_col,
                 "size_col": size_col,
                 "heatmap": bool(heatmap),
+                "offline_basemap": offline_basemap,
+                "total_points": total_points,
             },
         },
         height=height,
@@ -763,6 +805,7 @@ def plot_epicurve(
     title: str = "Epidemic Curve (กราฟการระบาด)",
     width: int = 680,
     height: int = 380,
+    fill_zeros: bool = True,
 ):
     """สร้างกราฟการระบาด (Epidemic Curve) รายวัน ('D'), รายสัปดาห์ระบาดวิทยา ('W'), หรือรายเดือน ('M')"""
     import altair as alt
@@ -791,30 +834,77 @@ def plot_epicurve(
         raise ValueError(f"ไม่พบค่าวันที่ที่ถูกต้องในคอลัมน์ '{actual_date}'")
 
     mode = (freq or "W").strip().upper()
+    min_d = valid_dates.min().date()
+    max_d = valid_dates.max().date()
+    full_periods: list[str] | None = None
+
     if mode == "D":
         period_labels = valid_dates.dt.strftime("%Y-%m-%d")
         x_title = "วันที่"
+        if fill_zeros:
+            span = (max_d - min_d).days
+            full_periods = [
+                (min_d + datetime.timedelta(days=offset)).strftime("%Y-%m-%d")
+                for offset in range(span + 1)
+            ]
     elif mode == "M":
         period_labels = valid_dates.dt.strftime("%Y-%m")
         x_title = "เดือน"
+        if fill_zeros:
+            full_periods = []
+            y, m = min_d.year, min_d.month
+            while (y, m) <= (max_d.year, max_d.month):
+                full_periods.append(f"{y:04d}-{m:02d}")
+                m += 1
+                if m > 12:
+                    m = 1
+                    y += 1
     elif mode == "W":
         try:
             from epiweeks import Week
 
-            period_labels = valid_dates.dt.date.map(lambda d: f"{Week.fromdate(d).year}-W{Week.fromdate(d).week:02d}")
+            def _week_label(d: datetime.date) -> str:
+                w = Week.fromdate(d)
+                return f"{w.year}-W{w.week:02d}"
+
             x_title = "สัปดาห์ระบาดวิทยา (Epi Week)"
         except ImportError:
-            period_labels = valid_dates.dt.date.map(lambda d: f"{d.isocalendar()[0]}-W{d.isocalendar()[1]:02d}")
+            def _week_label(d: datetime.date) -> str:
+                iso = d.isocalendar()
+                return f"{iso[0]}-W{iso[1]:02d}"
+
             x_title = "สัปดาห์ (ISO Week)"
+
+        period_labels = valid_dates.dt.date.map(_week_label)
+        if fill_zeros:
+            full_periods = []
+            seen_w: set[str] = set()
+            span = (max_d - min_d).days
+            for offset in range(span + 1):
+                lbl = _week_label(min_d + datetime.timedelta(days=offset))
+                if lbl not in seen_w:
+                    seen_w.add(lbl)
+                    full_periods.append(lbl)
     else:
         raise ValueError("ค่า freq ต้องเป็น 'D', 'W' หรือ 'M'")
 
     valid["__period__"] = period_labels
+    x_encoding = (
+        alt.X("__period__:O", title=x_title, sort=full_periods, scale=alt.Scale(domain=full_periods))
+        if full_periods is not None
+        else alt.X("__period__:O", title=x_title, sort=None)
+    )
+
     if actual_group:
         valid[actual_group] = valid[actual_group].fillna("ไม่ระบุ").astype(str)
-        agg = valid.groupby(["__period__", actual_group], as_index=False).size().rename(columns={"size": "จำนวนเคส"}).sort_values("__period__")
+        agg = (
+            valid.groupby(["__period__", actual_group], as_index=False)
+            .size()
+            .rename(columns={"size": "จำนวนเคส"})
+            .sort_values("__period__")
+        )
         enc = {
-            "x": alt.X("__period__:O", title=x_title, sort=None),
+            "x": x_encoding,
             "y": alt.Y("จำนวนเคส:Q", title="จำนวนเคส"),
             "color": alt.Color(f"{actual_group}:N", title=actual_group),
             "tooltip": [
@@ -824,9 +914,22 @@ def plot_epicurve(
             ],
         }
     else:
-        agg = valid.groupby("__period__", as_index=False).size().rename(columns={"size": "จำนวนเคส"}).sort_values("__period__")
+        agg = (
+            valid.groupby("__period__", as_index=False)
+            .size()
+            .rename(columns={"size": "จำนวนเคส"})
+        )
+        if full_periods is not None:
+            agg = (
+                pd.DataFrame({"__period__": full_periods})
+                .merge(agg, on="__period__", how="left")
+                .fillna({"จำนวนเคส": 0})
+            )
+            agg["จำนวนเคส"] = agg["จำนวนเคส"].astype(int)
+        else:
+            agg = agg.sort_values("__period__")
         enc = {
-            "x": alt.X("__period__:O", title=x_title, sort=None),
+            "x": x_encoding,
             "y": alt.Y("จำนวนเคส:Q", title="จำนวนเคส"),
             "tooltip": [
                 alt.Tooltip("__period__:O", title=x_title),
@@ -847,13 +950,38 @@ def plot_epicurve(
 
 # ======================== COLUMN AUTOCOMPLETE HELPER ========================
 
+def _is_ident_body_char(ch: str) -> bool:
+    if ch == "_" or ch.isalnum():
+        return True
+    return unicodedata.category(ch) in ("Mn", "Mc")
+
+
 def _sanitize_attr_name(col_name: str, used: set[str]) -> str:
     raw = str(col_name).strip()
     if raw.isidentifier() and not keyword.iskeyword(raw) and not raw.startswith("_"):
         cand = raw
     else:
-        cleaned = re.sub(r"\W+", "_", raw, flags=re.UNICODE).strip("_")
-        if not cleaned or cleaned[0].isdigit() or keyword.iskeyword(cleaned) or cleaned.startswith("_"):
+        # เก็บสระลอย/วรรณยุกต์ภาษาไทย (หมวด Mn/Mc) ไว้ด้วย ไม่ให้ถูก re.sub(\W+) ตัดทิ้ง
+        buf: list[str] = []
+        prev_sep = False
+        for ch in raw:
+            if _is_ident_body_char(ch):
+                buf.append(ch)
+                prev_sep = False
+            elif not prev_sep:
+                buf.append("_")
+                prev_sep = True
+        cleaned = "".join(buf).strip("_")
+        # ตัดเครื่องหมาย combining ที่หลุดอยู่ตัวแรกสุด (ชื่อตัวแปร Python ห้ามขึ้นต้นด้วย Mn/Mc)
+        while cleaned and unicodedata.category(cleaned[0]) in ("Mn", "Mc"):
+            cleaned = cleaned[1:]
+        if (
+            not cleaned
+            or cleaned[0].isdigit()
+            or keyword.iskeyword(cleaned)
+            or cleaned.startswith("_")
+            or not cleaned.isidentifier()
+        ):
             cleaned = f"c_{cleaned}" if cleaned else "c_col"
         cand = cleaned
 
@@ -928,10 +1056,16 @@ class ColumnNamespace:
         for orig in names:
             attr = _sanitize_attr_name(orig, used)
             used.add(attr)
+            nfkc = unicodedata.normalize("NFKC", attr)
+            used.add(nfkc)
             mapping[attr] = orig
             reverse_mapping[orig] = attr
+            expr = pl.col(orig)
             # ตั้งเป็น instance attribute จริงใน __dict__ เพื่อให้ Jedi / pylsp / Marimo autocomplete มองเห็นครบทุกคอลัมน์
-            self.__dict__[attr] = pl.col(orig)
+            # และเก็บคีย์แบบ NFKC ด้วย เพราะ Python parser แปลง identifier ภาษาไทยที่มีสระอำ (ำ -> ํ+า) เป็น NFKC (PEP 3131)
+            self.__dict__[attr] = expr
+            if nfkc != attr:
+                self.__dict__[nfkc] = expr
 
         self.__dict__["_columns"] = tuple(names)
         self.__dict__["_dtypes"] = dtypes
@@ -965,6 +1099,9 @@ class ColumnNamespace:
 
     def __dir__(self) -> list[str]:
         return list(self.__dict__["_mapping"].keys())
+
+    def _ipython_key_completions_(self) -> list[str]:
+        return list(self.__dict__["_columns"])
 
     def __repr__(self) -> str:
         attrs = list(self.__dict__["_mapping"].keys())

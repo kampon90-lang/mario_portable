@@ -6,9 +6,9 @@ use std::{
     process::Command,
 };
 
-const CONFIG_SCHEMA_VERSION: &str = "3";
+const CONFIG_SCHEMA_VERSION: &str = "4";
 
-const DEFAULT_MARIMO_TOML: &str = r#"# Isolated config managed by marimo-portable-launcher (schema v3 - pyrefly)
+const DEFAULT_MARIMO_TOML: &str = r#"# Isolated config managed by marimo-portable-launcher (schema v4 - hybrid pyrefly + live kernel)
 # ไม่ยุ่งกับ ~/.marimo.toml หรือ Environment ของเครื่องหลัก
 
 [display]
@@ -19,6 +19,7 @@ line_length = 100
 
 [completion]
 activate_on_typing = true
+signature_hint_on_typing = true
 copilot = false
 
 [diagnostics]
@@ -63,9 +64,71 @@ pub(crate) struct IsolatedDirs {
     pub(crate) ruff_cache: PathBuf,
     pub(crate) jedi_cache: PathBuf,
     pub(crate) ipython_dir: PathBuf,
+    /// HOME / USERPROFILE / APPDATA ปลอม เพื่อไม่ให้โปรแกรมใดเขียนลงโปรไฟล์ผู้ใช้บน C:
+    pub(crate) home: PathBuf,
+    pub(crate) app_data: PathBuf,
+    pub(crate) local_app_data: PathBuf,
+    /// TEMP / TMP แยก (ปกติอยู่บน C:)
+    pub(crate) tmp_dir: PathBuf,
+    pub(crate) pip_cache: PathBuf,
+    pub(crate) uv_cache: PathBuf,
+    /// แพ็กเกจที่ผู้ใช้ติดตั้งเพิ่ม — อยู่นอก runtimes/<hash> จึงไม่หายเมื่ออัปเดตเวอร์ชัน
+    pub(crate) user_base: PathBuf,
+    pub(crate) user_site: PathBuf,
 }
 
-pub(crate) fn ensure_isolated_dirs(cache_root: &Path, reset_config: bool) -> Result<IsolatedDirs, String> {
+/// Python ที่ฝังไว้ล็อกเวอร์ชัน 3.12 (user site ใช้โครงสร้างโฟลเดอร์ตามเวอร์ชันนี้)
+#[cfg(windows)]
+const USER_SITE_REL: &[&str] = &["Python312", "site-packages"];
+#[cfg(not(windows))]
+const USER_SITE_REL: &[&str] = &["lib", "python3.12", "site-packages"];
+
+fn user_site_dir(user_base: &Path) -> PathBuf {
+    USER_SITE_REL
+        .iter()
+        .fold(user_base.to_path_buf(), |p, s| p.join(s))
+}
+
+/// บน Windows ถ้าพาธของโฟลเดอร์ cache/temp ยาวเกิน 80 ตัวอักษร แปลงเป็น 8.3 short path
+/// (ถ้าไดรฟ์รองรับ) เพื่อกันไลบรารีอย่าง Jedi/Parso ชนขีดจำกัด MAX_PATH (260 ตัวอักษร)
+#[cfg(windows)]
+fn maybe_short_path(path: &Path) -> PathBuf {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetShortPathNameW(
+            lpsz_short_path: *const u16,
+            lpsz_long_path: *mut u16,
+            cch_buffer: u32,
+        ) -> u32;
+    }
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    if wide.len() <= 81 {
+        return path.to_path_buf();
+    }
+    let needed = unsafe { GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
+    if needed == 0 {
+        return path.to_path_buf();
+    }
+    let mut buf = vec![0u16; needed as usize];
+    let written = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), needed) };
+    if written == 0 || written >= needed {
+        return path.to_path_buf();
+    }
+    PathBuf::from(OsString::from_wide(&buf[..written as usize]))
+}
+
+#[cfg(not(windows))]
+fn maybe_short_path(path: &Path) -> PathBuf {
+    path.to_path_buf()
+}
+
+pub(crate) fn ensure_isolated_dirs(
+    cache_root: &Path,
+    reset_config: bool,
+) -> Result<IsolatedDirs, String> {
     let env_root = cache_root.join("isolated_env");
     let config_home = env_root.join("config");
     let state_home = env_root.join("state");
@@ -75,8 +138,18 @@ pub(crate) fn ensure_isolated_dirs(cache_root: &Path, reset_config: bool) -> Res
     let jedi_cache = cache_home.join("jedi");
     let ipython_dir = config_home.join("ipython");
     let marimo_cfg_dir = config_home.join("marimo");
+    // ใช้ชื่อโฟลเดอร์สั้น (h/r/l/t) เพื่อลดความยาวพาธบน Windows (กันชน MAX_PATH 260 ตัวอักษร)
+    let home = env_root.join("h");
+    let app_data = env_root.join("r");
+    let local_app_data = env_root.join("l");
+    let tmp_dir = env_root.join("t");
+    let pip_cache = cache_home.join("pip");
+    let uv_cache = cache_home.join("uv");
+    let user_base = cache_root.join("user_site");
+    let user_site = user_site_dir(&user_base);
 
     for dir in [
+        &user_site,
         &config_home,
         &state_home,
         &cache_home,
@@ -85,6 +158,12 @@ pub(crate) fn ensure_isolated_dirs(cache_root: &Path, reset_config: bool) -> Res
         &jedi_cache,
         &ipython_dir,
         &marimo_cfg_dir,
+        &home,
+        &app_data,
+        &local_app_data,
+        &tmp_dir,
+        &pip_cache,
+        &uv_cache,
     ] {
         fs::create_dir_all(dir)
             .map_err(|e| format!("สร้างโฟลเดอร์สภาพแวดล้อมแยก {} ไม่สำเร็จ: {e}", dir.display()))?;
@@ -107,6 +186,11 @@ pub(crate) fn ensure_isolated_dirs(cache_root: &Path, reset_config: bool) -> Res
         let _ = fs::write(&version_marker, CONFIG_SCHEMA_VERSION.as_bytes());
     }
 
+    let home = maybe_short_path(&home);
+    let app_data = maybe_short_path(&app_data);
+    let local_app_data = maybe_short_path(&local_app_data);
+    let tmp_dir = maybe_short_path(&tmp_dir);
+
     Ok(IsolatedDirs {
         config_home,
         state_home,
@@ -115,58 +199,56 @@ pub(crate) fn ensure_isolated_dirs(cache_root: &Path, reset_config: bool) -> Res
         ruff_cache,
         jedi_cache,
         ipython_dir,
+        home,
+        app_data,
+        local_app_data,
+        tmp_dir,
+        pip_cache,
+        uv_cache,
+        user_base,
+        user_site,
     })
 }
 
-/// ตรวจว่า path ของ host น่าจะเป็นโฟลเดอร์ Python/Conda/Venv ภายนอกหรือไม่ เพื่อตัดออกจาก PATH
-fn is_host_python_env_path(path: &Path) -> bool {
-    let lower = path.to_string_lossy().to_ascii_lowercase();
-    let env_markers = [
-        "conda",
-        "miniconda",
-        "anaconda",
-        "mambaforge",
-        "miniforge",
-        "pyenv",
-        "poetry",
-        "pipenv",
-        "virtualenvs",
-        "\\.venv",
-        "/.venv",
-        "\\venv\\",
-        "/venv/",
-        "\\python3",
-        "\\python2",
-        "\\programs\\python",
-    ];
-    if env_markers.iter().any(|m| lower.contains(m)) {
-        return true;
+/// โฟลเดอร์ระบบปฏิบัติการขั้นต่ำ (cmd.exe / sh) — ไม่ใช่ Python/Library ของเครื่องหลัก
+fn minimal_system_dirs() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        let root = env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        vec![root.join("System32"), root]
     }
-    false
+    #[cfg(not(windows))]
+    {
+        vec![PathBuf::from("/usr/bin"), PathBuf::from("/bin")]
+    }
 }
 
-/// สร้าง PATH แบบแยกขาด: นำโฟลเดอร์ Python/Scripts และ Node.js ที่ฝังไว้ขึ้นหน้าสุด
-/// และกรอง Python/Conda ของเครื่องหลักออก
-pub(crate) fn build_isolated_path(runtime_dir: &Path, existing_path: Option<&OsString>) -> OsString {
+/// สร้าง PATH แบบแยกขาด: โฟลเดอร์ Runtime ที่ฝังไว้ + โฟลเดอร์ระบบขั้นต่ำเท่านั้น
+/// (ไม่รับ PATH เดิมของเครื่องหลักเลย)
+pub(crate) fn build_isolated_path(runtime_dir: &Path, user_base: &Path) -> OsString {
     let python_root = runtime_dir.join("python");
     let mut entries: Vec<PathBuf> = Vec::new();
 
     #[cfg(windows)]
     {
-        entries.push(python_root.join("Scripts"));
+        // นำ nodejs_wheel ขึ้นก่อน Scripts เพื่อใช้ node.exe แท้ แทน pip wrapper ที่มี shebang ผูกพาธเครื่อง build
         entries.push(
             python_root
                 .join("Lib")
                 .join("site-packages")
                 .join("nodejs_wheel"),
         );
+        entries.push(python_root.join("Scripts"));
+        entries.push(user_base.join("Python312").join("Scripts"));
         entries.push(python_root.join("Library").join("bin"));
         entries.push(python_root);
     }
 
     #[cfg(not(windows))]
     {
-        entries.push(python_root.join("bin"));
+        // นำ nodejs_wheel/bin ขึ้นก่อน python/bin เพื่อใช้ไบนารี node แท้ แทนสคริปต์ wrapper ที่ผูก shebang
         let lib_dir = python_root.join("lib");
         if let Ok(read_dir) = fs::read_dir(&lib_dir) {
             for entry in read_dir.flatten() {
@@ -183,16 +265,11 @@ pub(crate) fn build_isolated_path(runtime_dir: &Path, existing_path: Option<&OsS
                 }
             }
         }
+        entries.push(python_root.join("bin"));
+        entries.push(user_base.join("bin"));
     }
 
-    if let Some(raw_path) = existing_path {
-        for p in env::split_paths(raw_path) {
-            if !p.as_os_str().is_empty() && !is_host_python_env_path(&p) {
-                entries.push(p);
-            }
-        }
-    }
-
+    entries.extend(minimal_system_dirs());
     env::join_paths(entries).unwrap_or_else(|_| OsString::new())
 }
 
@@ -217,20 +294,65 @@ const HOST_ENV_VARS_TO_STRIP: &[&str] = &[
     "JUPYTER_PATH",
     "JUPYTER_CONFIG_DIR",
     "MARIMO_CONFIG_PATH",
+    "PYTHONSAFEPATH",
+    "PYTHONPYCACHEPREFIX",
+    "PIP_NO_INDEX",
+    "PIP_TARGET",
+    "PIP_PREFIX",
+    "PIP_CACHE_DIR",
+    "UV_CACHE_DIR",
+    "UV_SYSTEM_PYTHON",
+    "UV_NO_CACHE",
+    "UV_OFFLINE",
+    "PYTHONSAFEPATH",
 ];
 
+/// มี `truststore` ใน runtime หรือไม่ (ให้ pip ใช้ certificate store ของ Windows/องค์กร)
+fn runtime_has_truststore(runtime_dir: &Path) -> bool {
+    let python_root = runtime_dir.join("python");
+    if python_root
+        .join("Lib")
+        .join("site-packages")
+        .join("truststore")
+        .is_dir()
+    {
+        return true;
+    }
+    fs::read_dir(python_root.join("lib"))
+        .map(|rd| {
+            rd.flatten()
+                .any(|e| e.path().join("site-packages").join("truststore").is_dir())
+        })
+        .unwrap_or(false)
+}
+
+/// หมายเหตุ: proxy (HTTP(S)_PROXY ฯลฯ), PIP_INDEX_URL, SSL_CERT_FILE, REQUESTS_CA_BUNDLE
+/// ถูกส่งต่อจากเครื่องหลักโดยตั้งใจ เพื่อให้ `pip` / `uv` ติดตั้งแพ็กเกจผ่านเน็ตองค์กรได้
+/// ทุกอย่างที่ติดตั้ง/แคช/ไฟล์ชั่วคราว ถูกชี้ไปที่โฟลเดอร์ข้าง exe (ไม่เขียนลง C:)
 pub(crate) fn apply_strict_isolation(cmd: &mut Command, runtime_dir: &Path, dirs: &IsolatedDirs) {
     for key in HOST_ENV_VARS_TO_STRIP {
         cmd.env_remove(key);
     }
 
-    let existing_path = env::var_os("PATH");
-    let isolated_path = build_isolated_path(runtime_dir, existing_path.as_ref());
-    let python_root = runtime_dir.join("python");
+    let isolated_path = build_isolated_path(runtime_dir, &dirs.user_base);
+    let python_bin = crate::runtime::python_binary_path(runtime_dir);
 
     cmd.env("PATH", isolated_path)
-        .env("VIRTUAL_ENV", &python_root)
-        .env("PYTHONNOUSERSITE", "1")
+        // pip ติดตั้งลง user site ใน <cache>/user_site (คงอยู่ข้ามเวอร์ชัน) ไม่ใช่ใน runtimes/<hash>
+        .env("PYTHONUSERBASE", &dirs.user_base)
+        .env("PIP_USER", "1")
+        .env("MARIMO_USER_SITE", &dirs.user_site)
+        .env("DO_NOT_TRACK", "1")
+        .env("MARIMO_NO_TELEMETRY", "1")
+        .env("PIP_DISABLE_PIP_VERSION_CHECK", "1")
+        .env("PIP_CACHE_DIR", &dirs.pip_cache)
+        // uv: ติดตั้งลง Python ที่ฝังไว้เท่านั้น ไม่ดาวน์โหลด Python เพิ่ม
+        .env("UV_CACHE_DIR", &dirs.uv_cache)
+        .env("UV_PYTHON", &python_bin)
+        .env("UV_SYSTEM_PYTHON", "1")
+        .env("UV_PYTHON_DOWNLOADS", "never")
+        .env("UV_TLS_CA_STORE", "system")
+        .env("UV_LINK_MODE", "copy")
         .env("PYTHONUTF8", "1")
         .env("PYTHONIOENCODING", "utf-8")
         .env("XDG_CONFIG_HOME", &dirs.config_home)
@@ -239,7 +361,18 @@ pub(crate) fn apply_strict_isolation(cmd: &mut Command, runtime_dir: &Path, dirs
         .env("MPLCONFIGDIR", &dirs.mpl_dir)
         .env("RUFF_CACHE_DIR", &dirs.ruff_cache)
         .env("JEDI_CACHE_DIR", &dirs.jedi_cache)
-        .env("IPYTHONDIR", &dirs.ipython_dir);
+        .env("IPYTHONDIR", &dirs.ipython_dir)
+        .env("HOME", &dirs.home)
+        .env("USERPROFILE", &dirs.home)
+        .env("APPDATA", &dirs.app_data)
+        .env("LOCALAPPDATA", &dirs.local_app_data)
+        .env("TMPDIR", &dirs.tmp_dir)
+        .env("TEMP", &dirs.tmp_dir)
+        .env("TMP", &dirs.tmp_dir);
+
+    if runtime_has_truststore(runtime_dir) {
+        cmd.env("PIP_USE_FEATURE", "truststore");
+    }
 }
 
 #[cfg(test)]
@@ -247,26 +380,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn host_python_env_filter_catches_conda_and_venv() {
-        assert!(is_host_python_env_path(Path::new(r"C:\Users\me\miniconda3\Scripts")));
-        assert!(is_host_python_env_path(Path::new(r"C:\Users\me\AppData\Local\Programs\Python\Python312")));
-        assert!(is_host_python_env_path(Path::new("/home/user/proj/.venv/bin")));
-        assert!(!is_host_python_env_path(Path::new(r"C:\Windows\System32")));
-        assert!(!is_host_python_env_path(Path::new("/usr/bin")));
+    fn isolated_path_has_only_runtime_and_system_dirs() {
+        let rt = Path::new("/tmp/fake_rt");
+        let res = build_isolated_path(rt, Path::new("/tmp/fake_user"));
+        let list: Vec<PathBuf> = env::split_paths(&res).collect();
+        assert!(list[0].starts_with(rt));
+        let sys = minimal_system_dirs();
+        assert!(
+            list.iter()
+                .all(|p| p.starts_with(rt) || p.starts_with("/tmp/fake_user") || sys.contains(p))
+        );
+        #[cfg(windows)]
+        {
+            let node_idx = list
+                .iter()
+                .position(|p| p.to_string_lossy().ends_with("nodejs_wheel"))
+                .expect("nodejs_wheel missing from PATH");
+            let scripts_idx = list
+                .iter()
+                .position(|p| p.to_string_lossy().ends_with("Scripts") && p.starts_with(rt))
+                .expect("Scripts missing from PATH");
+            assert!(
+                node_idx < scripts_idx,
+                "nodejs_wheel must precede Scripts on PATH"
+            );
+        }
     }
 
     #[test]
-    fn isolated_path_prepends_embedded_runtime() {
-        let rt = Path::new("/tmp/fake_rt");
-        let joined = env::join_paths([
-            PathBuf::from("/usr/bin"),
-            PathBuf::from("/opt/anaconda3/bin"),
-        ])
-        .unwrap();
-        let res = build_isolated_path(rt, Some(&joined));
-        let list: Vec<PathBuf> = env::split_paths(&res).collect();
-        assert!(list[0].starts_with(rt));
-        assert!(!list.iter().any(|p| p.to_string_lossy().contains("anaconda3")));
+    fn strips_python_vars_but_keeps_network_settings() {
+        for k in ["PYTHONPATH", "CONDA_PREFIX", "PIP_NO_INDEX", "UV_OFFLINE"] {
+            assert!(HOST_ENV_VARS_TO_STRIP.contains(&k), "{k}");
+        }
+        // ต้องส่งต่อให้ pip/uv ออกเน็ตผ่าน proxy องค์กรได้
+        for k in [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "PIP_INDEX_URL",
+            "SSL_CERT_FILE",
+        ] {
+            assert!(!HOST_ENV_VARS_TO_STRIP.contains(&k), "{k}");
+        }
     }
 
     #[test]
@@ -276,6 +431,7 @@ mod tests {
         assert!(DEFAULT_MARIMO_TOML.contains("autosave_delay = 3000"));
         assert!(DEFAULT_MARIMO_TOML.contains("format_on_save = false"));
         assert!(DEFAULT_MARIMO_TOML.contains("\"cell.format\" = \"Alt-f\""));
+        assert!(DEFAULT_MARIMO_TOML.contains("signature_hint_on_typing = true"));
         assert!(DEFAULT_MARIMO_TOML.contains("[diagnostics]"));
         assert!(DEFAULT_MARIMO_TOML.contains("[language_servers.pyrefly]\nenabled = true"));
         assert!(DEFAULT_MARIMO_TOML.contains("[language_servers.pylsp]\nenabled = false"));

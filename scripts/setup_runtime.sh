@@ -106,52 +106,24 @@ BUILD_TOOLS_DIR="${WORK_DIR}/build_tools"
 env -i PATH="/usr/bin:/bin" HOME="${WORK_DIR}" PYTHONUTF8=1 PYTHONNOUSERSITE=1 \
   "${PYTHON_BIN}" -I -m pip install --no-cache-dir --disable-pip-version-check --target "${BUILD_TOOLS_DIR}" zstandard
 
-echo "=== [4/6] Pruning stdlib and cache files ==="
-STDLIB_DIR="$("${PYTHON_BIN}" -I -c "import sysconfig; print(sysconfig.get_path('stdlib'))")"
-rm -rf "${STDLIB_DIR}/test" "${STDLIB_DIR}/tests" "${STDLIB_DIR}/tkinter" "${STDLIB_DIR}/idlelib" "${STDLIB_DIR}/turtledemo" "${STDLIB_DIR}/ensurepip" "${PYTHON_DIR}/share"
-find "${PYTHON_DIR}" -type d -name "__pycache__" -prune -exec rm -rf {} +
-find "${PYTHON_DIR}" -type f \( -name "*.pyc" -o -name "*.pyo" -o -name "*.a" \) -delete
+# Patch Marimo backend & frontend for fast hybrid LSP + live kernel + Polars/Thai column completion
+"${PYTHON_BIN}" -I -B -X utf8 "${ROOT_DIR}/scripts/patch_marimo_completion.py" "${PYTHON_DIR}"
 
-echo "=== [5/6] Verifying Marimo + DuckDB + Polars + Node.js + Pyrefly LSP + Ruff + etl_helpers ==="
+echo "=== [4/6] Pruning unnecessary stdlib, tests, build artifacts, and caches (Round 2) ==="
+"${PYTHON_BIN}" -I -B -X utf8 "${ROOT_DIR}/scripts/prune_runtime.py" "${PYTHON_DIR}"
+
+echo "=== [5/6] Verifying full runtime (Marimo, Polars, DuckDB, GIS, ML, Node/Pyrefly, Ruff, uv, tests) ==="
 NODE_BIN_DIR="${SITE_PACKAGES}/nodejs_wheel/bin"
 chmod +x "${PYTHON_DIR}/bin/"* 2>/dev/null || true
 if [[ -d "${NODE_BIN_DIR}" ]]; then
   chmod +x "${NODE_BIN_DIR}/"* 2>/dev/null || true
 fi
-env -i PATH="${PYTHON_DIR}/bin:${NODE_BIN_DIR}:/usr/bin:/bin" HOME="${WORK_DIR}" PYTHONUTF8=1 PYTHONNOUSERSITE=1 \
-  "${PYTHON_BIN}" -I -B -X utf8 -c "import shutil, subprocess, marimo, duckdb, polars as pl, pyarrow, geopandas, jedi, etl_helpers; node = shutil.which('node'); pf = shutil.which('pyrefly'); ruff = shutil.which('ruff'); assert node, 'node binary missing on PATH'; assert pf, 'pyrefly binary missing on PATH'; assert ruff, 'ruff binary missing on PATH'; nv = subprocess.check_output([node, '--version'], text=True).strip(); pfv = subprocess.check_output([pf, '--version'], text=True).strip(); rv = subprocess.check_output([ruff, '--version'], text=True).strip(); c = etl_helpers.cols(pl.DataFrame({'a': [1]})); assert 'a' in dir(c); print('Verified Marimo:', marimo.__version__, '| Polars:', pl.__version__, '| DuckDB:', duckdb.__version__, '| Node:', nv, '|', pfv, '|', rv)"
+env -i PATH="${NODE_BIN_DIR}:${PYTHON_DIR}/bin:/usr/bin:/bin" HOME="${WORK_DIR}" PYTHONUTF8=1 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+  "${PYTHON_BIN}" -I -B -X utf8 "${ROOT_DIR}/scripts/verify_runtime.py" "${ROOT_DIR}"
 
-echo "=== [6/6] Compressing runtime to assets/runtime.tar.zst ==="
-"${PYTHON_BIN}" -I -B -X utf8 -c '
-import hashlib
-import pathlib
-import sys
-import tarfile
-
-sys.path.insert(0, sys.argv[4])
-import zstandard as zstd
-
-python_dir = pathlib.Path(sys.argv[1])
-out_zst = pathlib.Path(sys.argv[2])
-out_hash = pathlib.Path(sys.argv[3])
-
-cctx = zstd.ZstdCompressor(level=10, threads=-1)
-with open(out_zst, "wb") as raw_fh:
-    with cctx.stream_writer(raw_fh) as zst_writer:
-        with tarfile.open(mode="w|", fileobj=zst_writer) as tar:
-            tar.add(python_dir, arcname="python")
-
-h = hashlib.sha256()
-with open(out_zst, "rb") as fh:
-    while True:
-        chunk = fh.read(1024 * 1024)
-        if not chunk:
-            break
-        h.update(chunk)
-digest = h.hexdigest()
-out_hash.write_text(digest, encoding="ascii")
-print(f"Created {out_zst} ({out_zst.stat().st_size / (1024 * 1024):.1f} MB, SHA-256: {digest[:16]}...)")
-' "${PYTHON_DIR}" "${OUTPUT_ZST}" "${OUTPUT_HASH}" "${BUILD_TOOLS_DIR}"
+echo "=== [6/6] Compressing runtime to assets/runtime.tar.zst (zstd level 19 + LDM) ==="
+"${PYTHON_BIN}" -I -B -X utf8 "${ROOT_DIR}/scripts/compress_runtime.py" \
+  "${PYTHON_DIR}" "${OUTPUT_ZST}" "${OUTPUT_HASH}" "${BUILD_TOOLS_DIR}"
 
 rm -rf "${WORK_DIR}"
 echo "=== Runtime ready! Next: cargo build --release && ./scripts/pack_binary.sh ==="

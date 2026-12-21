@@ -14,6 +14,10 @@ ruff
 pyrefly
 nodejs-wheel
 
+# --- ติดตั้งไลบรารีเพิ่มภายหลังได้ (pip / uv) + ใช้ certificate store ขององค์กร ---
+uv
+truststore
+
 # --- Core Data & ETL ---
 polars
 pandas

@@ -130,88 +130,39 @@ try {
         throw "Failed to install zstandard build helper"
     }
 
-    Write-Host "=== [4/6] Pruning unnecessary stdlib and cache files ==="
-    $PruneScript = Join-Path $WorkDir "prune_runtime.py"
-    $PrunePyCode = @'
-import os
-import pathlib
-import shutil
-import sys
+    # Patch Marimo backend & frontend for fast hybrid LSP + live kernel + Polars/Thai column completion
+    $PatchCompletionScript = Join-Path $PSScriptRoot "patch_marimo_completion.py"
+    & "$PythonBin" -I -B -X utf8 "$PatchCompletionScript" "$PythonDir"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to patch Marimo completion engine"
+    }
 
-python_dir = pathlib.Path(sys.argv[1])
-lib_dir = python_dir / "Lib"
-
-for folder in ("test", "tests", "tkinter", "idlelib", "turtledemo", "ensurepip"):
-    target = lib_dir / folder
-    if target.exists():
-        shutil.rmtree(target, ignore_errors=True)
-
-for root, dirs, files in os.walk(python_dir, topdown=True):
-    root_path = pathlib.Path(root)
-    for d in list(dirs):
-        if d == "__pycache__":
-            shutil.rmtree(root_path / d, ignore_errors=True)
-            dirs.remove(d)
-    for f in files:
-        if f.endswith((".pyc", ".pyo", ".pdb")):
-            try:
-                (root_path / f).unlink()
-            except OSError:
-                pass
-'@
-    [System.IO.File]::WriteAllText($PruneScript, $PrunePyCode, [System.Text.UTF8Encoding]::new($false))
+    Write-Host "=== [4/6] Pruning unnecessary stdlib, tests, build artifacts, and caches (Round 2) ==="
+    $PruneScript = Join-Path $PSScriptRoot "prune_runtime.py"
     & "$PythonBin" -I -B -X utf8 "$PruneScript" "$PythonDir"
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to prune runtime files"
     }
 
-    Write-Host "=== [5/6] Verifying Marimo + DuckDB + Polars + Node.js + Pyrefly LSP + Ruff + etl_helpers ==="
+    Write-Host "=== [5/6] Verifying full runtime (Marimo, Polars, DuckDB, GIS, ML, Node/Pyrefly, Ruff, uv, tests) ==="
     $OldPath = $env:PATH
+    $OldPyNoBytecode = $env:PYTHONDONTWRITEBYTECODE
     try {
-        $env:PATH = "$(Join-Path $PythonDir 'Scripts');$(Join-Path $SitePackages 'nodejs_wheel');$PythonDir;$env:SystemRoot\System32"
-        & "$PythonBin" -I -B -X utf8 -c "import shutil, subprocess, marimo, duckdb, polars as pl, pyarrow, geopandas, jedi, etl_helpers; node = shutil.which('node'); pf = shutil.which('pyrefly'); ruff = shutil.which('ruff'); assert node, 'node binary missing on PATH'; assert pf, 'pyrefly binary missing on PATH'; assert ruff, 'ruff binary missing on PATH'; nv = subprocess.check_output([node, '--version'], text=True).strip(); pfv = subprocess.check_output([pf, '--version'], text=True).strip(); rv = subprocess.check_output([ruff, '--version'], text=True).strip(); c = etl_helpers.cols(pl.DataFrame({'a': [1]})); assert 'a' in dir(c); print('Verified Marimo:', marimo.__version__, '| Polars:', pl.__version__, '| DuckDB:', duckdb.__version__, '| Node:', nv, '|', pfv, '|', rv)"
+        $env:PATH = "$(Join-Path $SitePackages 'nodejs_wheel');$(Join-Path $PythonDir 'Scripts');$PythonDir;$env:SystemRoot\System32"
+        $env:PYTHONDONTWRITEBYTECODE = "1"
+        $VerifyScript = Join-Path $PSScriptRoot "verify_runtime.py"
+        & "$PythonBin" -I -B -X utf8 "$VerifyScript" "$RootDir"
         if ($LASTEXITCODE -ne 0) {
             throw "Runtime verification failed"
         }
     }
     finally {
         $env:PATH = $OldPath
+        if ($null -ne $OldPyNoBytecode) { $env:PYTHONDONTWRITEBYTECODE = $OldPyNoBytecode } else { Remove-Item Env:PYTHONDONTWRITEBYTECODE -ErrorAction SilentlyContinue }
     }
 
-    Write-Host "=== [6/6] Compressing runtime to assets/runtime.tar.zst ==="
-    $PackScript = Join-Path $WorkDir "pack_runtime.py"
-    $PackPyCode = @'
-import hashlib
-import pathlib
-import sys
-import tarfile
-
-sys.path.insert(0, sys.argv[4])
-import zstandard as zstd
-
-python_dir = pathlib.Path(sys.argv[1])
-out_zst = pathlib.Path(sys.argv[2])
-out_hash = pathlib.Path(sys.argv[3])
-
-cctx = zstd.ZstdCompressor(level=10, threads=-1)
-with open(out_zst, "wb") as raw_fh:
-    with cctx.stream_writer(raw_fh) as zst_writer:
-        with tarfile.open(mode="w|", fileobj=zst_writer) as tar:
-            tar.add(python_dir, arcname="python")
-
-h = hashlib.sha256()
-with open(out_zst, "rb") as fh:
-    while True:
-        chunk = fh.read(1024 * 1024)
-        if not chunk:
-            break
-        h.update(chunk)
-digest = h.hexdigest()
-out_hash.write_text(digest, encoding="ascii")
-size_mb = out_zst.stat().st_size / (1024 * 1024)
-print(f"Created {out_zst} ({size_mb:.1f} MB, SHA-256: {digest[:16]}...)")
-'@
-    [System.IO.File]::WriteAllText($PackScript, $PackPyCode, [System.Text.UTF8Encoding]::new($false))
+    Write-Host "=== [6/6] Compressing runtime to assets/runtime.tar.zst (zstd level 19 + LDM) ==="
+    $PackScript = Join-Path $PSScriptRoot "compress_runtime.py"
     & "$PythonBin" -I -B -X utf8 "$PackScript" "$PythonDir" "$OutputZst" "$OutputHash" "$BuildToolsDir"
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to compress runtime.tar.zst"

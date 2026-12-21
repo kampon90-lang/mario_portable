@@ -120,6 +120,8 @@ class TestEtlHelpers(unittest.TestCase):
             sample_cols = [
                 "farm_id",
                 "ตำบล",
+                "โคเนื้อ (ตัว)",
+                "ไก่พื้นเมือง %",
                 "monthly share %",
                 "2026-Q1",
                 "class",
@@ -131,6 +133,13 @@ class TestEtlHelpers(unittest.TestCase):
             self.assertEqual(len(c), len(sample_cols))
             self.assertIn("farm_id", dir(c))
             self.assertIn("ตำบล", dir(c))
+            # Direct attribute access for Thai Sara Am (ำ) which Python NFKC-normalizes in identifiers (PEP 3131)
+            self.assertIsNotNone(c.ตำบล)
+            # Thai combining vowels/tone marks must be preserved when sanitizing spaces/punctuation
+            self.assertIn("โคเนื้อ_ตัว", dir(c))
+            self.assertIn("ไก่พื้นเมือง", dir(c))
+            self.assertIsNotNone(c.โคเนื้อ_ตัว)
+            self.assertIsNotNone(c.ไก่พื้นเมือง)
             self.assertIn("monthly_share", dir(c))
             self.assertIn("c_2026_Q1", dir(c))
             self.assertIn("c_class", dir(c))
@@ -157,6 +166,66 @@ class TestEtlHelpers(unittest.TestCase):
         finally:
             if added_stub:
                 sys.modules.pop("polars", None)
+
+
+    def test_read_csv_encoded_streaming_cp874(self):
+        try:
+            importlib.import_module("polars")
+        except ImportError:
+            self.skipTest("polars not installed in host python")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = pathlib.Path(tmp) / "thai_cp874.csv"
+            csv_path.write_bytes("ตำบล,โคเนื้อ\r\nดอนยายหนู,12\r\nกุยบุรี,18\r\n".encode("cp874"))
+            df = etl.read_csv_encoded(csv_path, encoding="cp874", chunk_size=16)
+            self.assertEqual(df.columns, ["ตำบล", "โคเนื้อ"])
+            self.assertEqual(df.height, 2)
+            self.assertEqual(df["ตำบล"].to_list(), ["ดอนยายหนู", "กุยบุรี"])
+
+    def test_plot_map_offline_and_max_points_cap(self):
+        try:
+            import polars as pl
+        except ImportError:
+            self.skipTest("polars not installed in host python")
+
+        import warnings
+
+        df = pl.DataFrame(
+            {
+                "LAT": [12.1 + i * 0.001 for i in range(10)],
+                "LONG": [99.9 + i * 0.001 for i in range(10)],
+            }
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            mv = etl.plot_map(df, offline_basemap=True, max_points=4)
+        self.assertEqual(len(mv.payload["points"]), 4)
+        self.assertEqual(mv.payload["config"]["total_points"], 10)
+        self.assertTrue(mv.payload["config"]["offline_basemap"])
+        self.assertTrue(any("max_points=4" in str(w.message) for w in caught))
+        html = mv.to_html()
+        self.assertIn("startOffline", html)
+
+    def test_plot_epicurve_fills_zero_case_periods(self):
+        try:
+            import polars as pl
+            importlib.import_module("altair")
+            importlib.import_module("pandas")
+        except ImportError:
+            self.skipTest("polars/altair/pandas not installed in host python")
+
+        # Gap of 2 missing days (Jan 02, Jan 03) must be filled with 0-case bars
+        df = pl.DataFrame({"onset": ["2026-01-01", "2026-01-01", "2026-01-04"]})
+        chart = etl.plot_epicurve(df, date_col="onset", freq="D", fill_zeros=True)
+        spec = chart.to_dict()
+        datasets = list(spec.get("datasets", {}).values())
+        self.assertTrue(datasets)
+        rows = datasets[0]
+        by_day = {r["__period__"]: r["จำนวนเคส"] for r in rows}
+        self.assertEqual(
+            by_day,
+            {"2026-01-01": 2, "2026-01-02": 0, "2026-01-03": 0, "2026-01-04": 1},
+        )
 
 
 if __name__ == "__main__":

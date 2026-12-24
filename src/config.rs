@@ -6,13 +6,16 @@ use std::{
     process::Command,
 };
 
-const CONFIG_SCHEMA_VERSION: &str = "4";
+const CONFIG_SCHEMA_VERSION: &str = "5";
 
-const DEFAULT_MARIMO_TOML: &str = r#"# Isolated config managed by marimo-portable-launcher (schema v4 - hybrid pyrefly + live kernel)
+const CUSTOM_CSS_FILENAME: &str = "marimo_custom.css";
+
+const DEFAULT_MARIMO_TOML: &str = r#"# Isolated config managed by marimo-portable-launcher (schema v5 - readable Thai/DataFrame output)
 # ไม่ยุ่งกับ ~/.marimo.toml หรือ Environment ของเครื่องหลัก
 
 [display]
 theme = "dark"
+custom_css = ["~/marimo_custom.css"]
 
 [formatting]
 line_length = 100
@@ -54,6 +57,90 @@ preset = "default"
 
 [package_management]
 manager = "pip"
+"#;
+
+const DEFAULT_CUSTOM_CSS: &str = r#"/* Isolated custom output styles managed by marimo-portable-launcher (schema v5)
+ * ปรับขนาดฟอนต์และระยะบรรทัดของตาราง DataFrame และ Output ให้อ่านง่ายขึ้น (รองรับสระภาษาไทย)
+ * แก้ไขไฟล์นี้เพิ่มเติมได้เอง หรือรีเซ็ตกลับค่าเริ่มต้นด้วย: marimo-portable-launcher --reset-config
+ */
+
+/* 1. ตาราง DataFrame (<marimo-table>): ขยายฟอนต์ ระยะบรรทัด และความสูงแถวไม่ให้สระภาษาไทยเบียด */
+marimo-table {
+  --text-xs: 0.875rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.5;
+}
+
+marimo-table [part="table-wrapper"] table {
+  font-size: 0.9375rem;
+}
+
+marimo-table [part="table-wrapper"] thead th {
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  padding-top: 0.45rem;
+  padding-bottom: 0.45rem;
+}
+
+marimo-table [part="table-wrapper"] thead th .text-muted-foreground {
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+
+marimo-table [part="table-wrapper"] tbody tr:not([data-virtual-spacer]) {
+  height: auto;
+  min-height: 2.25rem;
+}
+
+marimo-table [part="table-wrapper"] tbody td {
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  padding-top: 0.4rem;
+  padding-bottom: 0.4rem;
+  padding-left: 0.6rem;
+  padding-right: 0.6rem;
+}
+
+marimo-table [part="table-footer"] {
+  padding-top: 0.45rem;
+  padding-bottom: 0.35rem;
+}
+
+/* 2. พื้นที่แสดง Output ทั่วไป (Markdown, print/stdout, JSON, etl.cols(), ตาราง HTML) */
+.output-area {
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+
+.output-area .markdown,
+.output-area pre,
+.output-area code,
+.console-output-area,
+.console-output-area pre {
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+
+.output-area table.dataframe,
+.output-area .markdown table {
+  font-size: 0.9375rem;
+  line-height: 1.55;
+}
+
+.output-area table.dataframe th,
+.output-area table.dataframe td,
+.output-area .markdown table th,
+.output-area .markdown table td {
+  padding: 0.4rem 0.65rem;
+}
+
+/* 3. แถบล่างของเซลล์ SQL (Output variable, DuckDB engine, Hide output) */
+.marimo-cell .cm-panel-bottom {
+  --text-xs: 0.84375rem;
+  --text-xs--line-height: 1.45;
+  font-size: 0.84375rem;
+}
 "#;
 
 pub(crate) struct IsolatedDirs {
@@ -170,6 +257,7 @@ pub(crate) fn ensure_isolated_dirs(
     }
 
     let marimo_toml = marimo_cfg_dir.join("marimo.toml");
+    let custom_css_path = home.join(CUSTOM_CSS_FILENAME);
     let version_marker = marimo_cfg_dir.join(".launcher_config_version");
     let current_ver = fs::read_to_string(&version_marker)
         .ok()
@@ -184,6 +272,15 @@ pub(crate) fn ensure_isolated_dirs(
         fs::write(&marimo_toml, DEFAULT_MARIMO_TOML.as_bytes())
             .map_err(|e| format!("เขียนไฟล์คอนฟิก {} ไม่สำเร็จ: {e}", marimo_toml.display()))?;
         let _ = fs::write(&version_marker, CONFIG_SCHEMA_VERSION.as_bytes());
+    }
+
+    if reset_config || !custom_css_path.is_file() || needs_upgrade {
+        if custom_css_path.is_file() && !reset_config && needs_upgrade {
+            let backup = home.join(format!("{CUSTOM_CSS_FILENAME}.bak"));
+            let _ = fs::copy(&custom_css_path, &backup);
+        }
+        fs::write(&custom_css_path, DEFAULT_CUSTOM_CSS.as_bytes())
+            .map_err(|e| format!("เขียนไฟล์สไตล์ {} ไม่สำเร็จ: {e}", custom_css_path.display()))?;
     }
 
     let home = maybe_short_path(&home);
@@ -304,7 +401,6 @@ const HOST_ENV_VARS_TO_STRIP: &[&str] = &[
     "UV_SYSTEM_PYTHON",
     "UV_NO_CACHE",
     "UV_OFFLINE",
-    "PYTHONSAFEPATH",
 ];
 
 /// มี `truststore` ใน runtime หรือไม่ (ให้ pip ใช้ certificate store ของ Windows/องค์กร)
@@ -427,6 +523,7 @@ mod tests {
     #[test]
     fn default_config_uses_pyrefly_and_smooth_autosave() {
         assert!(DEFAULT_MARIMO_TOML.contains("theme = \"dark\""));
+        assert!(DEFAULT_MARIMO_TOML.contains("custom_css = [\"~/marimo_custom.css\"]"));
         assert!(DEFAULT_MARIMO_TOML.contains("line_length = 100"));
         assert!(DEFAULT_MARIMO_TOML.contains("autosave_delay = 3000"));
         assert!(DEFAULT_MARIMO_TOML.contains("format_on_save = false"));
@@ -436,5 +533,58 @@ mod tests {
         assert!(DEFAULT_MARIMO_TOML.contains("[language_servers.pyrefly]\nenabled = true"));
         assert!(DEFAULT_MARIMO_TOML.contains("[language_servers.pylsp]\nenabled = false"));
         assert!(DEFAULT_MARIMO_TOML.contains("[language_servers.ty]\nenabled = false"));
+        assert!(DEFAULT_CUSTOM_CSS.contains("marimo-table"));
+        assert!(DEFAULT_CUSTOM_CSS.contains(".output-area"));
+        assert!(DEFAULT_CUSTOM_CSS.contains(":not([data-virtual-spacer])"));
+    }
+
+    #[test]
+    fn ensure_isolated_dirs_writes_and_upgrades_custom_css() {
+        let tmp = env::temp_dir().join(format!(
+            "mpl-config-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+
+        // จำลองโฟลเดอร์ schema v4 เดิม
+        let cfg_dir = tmp.join("isolated_env").join("config").join("marimo");
+        fs::create_dir_all(&cfg_dir).unwrap();
+        fs::write(cfg_dir.join("marimo.toml"), "[display]\ntheme = \"dark\"\n").unwrap();
+        fs::write(cfg_dir.join(".launcher_config_version"), "4").unwrap();
+
+        let dirs = ensure_isolated_dirs(&tmp, false).expect("upgrade to v5 failed");
+        let css_path = dirs.home.join(CUSTOM_CSS_FILENAME);
+        assert!(
+            css_path.is_file(),
+            "custom css must be created in isolated HOME"
+        );
+        assert!(
+            cfg_dir.join("marimo.toml.bak").is_file(),
+            "v4 config should be backed up"
+        );
+        assert!(
+            fs::read_to_string(cfg_dir.join("marimo.toml"))
+                .unwrap()
+                .contains("~/marimo_custom.css")
+        );
+
+        // แก้ไข CSS เองแล้วเปิดรอบถัดไปต้องไม่ถูกเขียนทับ
+        fs::write(&css_path, "/* user custom */").unwrap();
+        let _ = ensure_isolated_dirs(&tmp, false).expect("second run failed");
+        assert_eq!(fs::read_to_string(&css_path).unwrap(), "/* user custom */");
+
+        // เมื่อส่ง --reset-config ต้องคืนค่าเริ่มต้นทั้ง marimo.toml และ CSS
+        let _ = ensure_isolated_dirs(&tmp, true).expect("reset_config failed");
+        assert!(
+            fs::read_to_string(&css_path)
+                .unwrap()
+                .contains("marimo-table")
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

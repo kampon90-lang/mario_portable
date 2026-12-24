@@ -6,11 +6,11 @@ use std::{
     process::Command,
 };
 
-const CONFIG_SCHEMA_VERSION: &str = "5";
+const CONFIG_SCHEMA_VERSION: &str = "6";
 
 const CUSTOM_CSS_FILENAME: &str = "marimo_custom.css";
 
-const DEFAULT_MARIMO_TOML: &str = r#"# Isolated config managed by marimo-portable-launcher (schema v5 - readable Thai/DataFrame output)
+const DEFAULT_MARIMO_TOML: &str = r#"# Isolated config managed by marimo-portable-launcher (schema v6 - high-DPI 18.5px Thai/DataFrame output)
 # ไม่ยุ่งกับ ~/.marimo.toml หรือ Environment ของเครื่องหลัก
 
 [display]
@@ -59,87 +59,107 @@ preset = "default"
 manager = "pip"
 "#;
 
-const DEFAULT_CUSTOM_CSS: &str = r#"/* Isolated custom output styles managed by marimo-portable-launcher (schema v5)
- * ปรับขนาดฟอนต์และระยะบรรทัดของตาราง DataFrame และ Output ให้อ่านง่ายขึ้น (รองรับสระภาษาไทย)
+const DEFAULT_CUSTOM_CSS: &str = r#"/* Isolated custom output styles managed by marimo-portable-launcher (schema v6 - High-DPI 18.5px)
+ * ปรับขนาดฟอนต์และระยะบรรทัดของตาราง DataFrame และ Output ให้ใหญ่ชัดเจนสำหรับจอความละเอียดสูง (รองรับสระภาษาไทย)
  * แก้ไขไฟล์นี้เพิ่มเติมได้เอง หรือรีเซ็ตกลับค่าเริ่มต้นด้วย: marimo-portable-launcher --reset-config
  */
 
-/* 1. ตาราง DataFrame (<marimo-table>): ขยายฟอนต์ ระยะบรรทัด และความสูงแถวไม่ให้สระภาษาไทยเบียด */
+/* 1. ตาราง DataFrame (<marimo-table>): ขยายฟอนต์ 18.5px (toolbar/dtype 16px) และความสูงแถวไม่ให้สระภาษาไทยเบียด */
 marimo-table {
-  --text-xs: 0.875rem;
-  --text-xs--line-height: 1.45;
-  --text-sm: 0.9375rem;
-  --text-sm--line-height: 1.5;
+  --text-xs: 1rem;
+  --text-xs--line-height: 1.5;
+  --text-sm: 1.0625rem;
+  --text-sm--line-height: 1.55;
+}
+
+marimo-table input[aria-label="Search table"] {
+  height: auto;
+  min-height: 2.15rem;
+  font-size: 1rem;
+  line-height: 1.5;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+}
+
+marimo-table [part="table-wrapper"] button.text-xs {
+  height: auto;
+  min-height: 2rem;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
 }
 
 marimo-table [part="table-wrapper"] table {
-  font-size: 0.9375rem;
+  font-size: 1.15625rem;
 }
 
 marimo-table [part="table-wrapper"] thead th {
-  font-size: 0.9375rem;
-  line-height: 1.45;
-  padding-top: 0.45rem;
-  padding-bottom: 0.45rem;
+  font-size: 1.15625rem;
+  line-height: 1.5;
+  padding-top: 0.55rem;
+  padding-bottom: 0.55rem;
 }
 
 marimo-table [part="table-wrapper"] thead th .text-muted-foreground {
-  font-size: 0.8125rem;
-  line-height: 1.35;
+  font-size: 1rem;
+  line-height: 1.4;
 }
 
 marimo-table [part="table-wrapper"] tbody tr:not([data-virtual-spacer]) {
   height: auto;
-  min-height: 2.25rem;
+  min-height: 2.65rem;
 }
 
 marimo-table [part="table-wrapper"] tbody td {
-  font-size: 0.9375rem;
-  line-height: 1.55;
-  padding-top: 0.4rem;
-  padding-bottom: 0.4rem;
-  padding-left: 0.6rem;
-  padding-right: 0.6rem;
+  font-size: 1.15625rem;
+  line-height: 1.6;
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+  max-width: 420px;
 }
 
 marimo-table [part="table-footer"] {
-  padding-top: 0.45rem;
-  padding-bottom: 0.35rem;
+  font-size: 1rem;
+  padding-top: 0.55rem;
+  padding-bottom: 0.45rem;
 }
 
 /* 2. พื้นที่แสดง Output ทั่วไป (Markdown, print/stdout, JSON, etl.cols(), ตาราง HTML) */
 .output-area {
-  font-size: 0.9375rem;
-  line-height: 1.6;
+  font-size: 1.15625rem;
+  line-height: 1.65;
 }
 
 .output-area .markdown,
+.output-area p,
+.output-area li,
 .output-area pre,
 .output-area code,
 .console-output-area,
 .console-output-area pre {
-  font-size: 0.9375rem;
-  line-height: 1.6;
+  font-size: 1.15625rem;
+  line-height: 1.65;
 }
 
 .output-area table.dataframe,
 .output-area .markdown table {
-  font-size: 0.9375rem;
-  line-height: 1.55;
+  font-size: 1.15625rem;
+  line-height: 1.6;
 }
 
 .output-area table.dataframe th,
 .output-area table.dataframe td,
 .output-area .markdown table th,
 .output-area .markdown table td {
-  padding: 0.4rem 0.65rem;
+  padding: 0.5rem 0.75rem;
 }
 
 /* 3. แถบล่างของเซลล์ SQL (Output variable, DuckDB engine, Hide output) */
 .marimo-cell .cm-panel-bottom {
-  --text-xs: 0.84375rem;
-  --text-xs--line-height: 1.45;
-  font-size: 0.84375rem;
+  --text-xs: 1rem;
+  --text-xs--line-height: 1.5;
+  font-size: 1rem;
 }
 "#;
 
@@ -550,13 +570,16 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&tmp);
 
-        // จำลองโฟลเดอร์ schema v4 เดิม
+        // จำลองโฟลเดอร์ schema v5 เดิม (ที่มีทั้ง marimo.toml และ marimo_custom.css เก่า)
         let cfg_dir = tmp.join("isolated_env").join("config").join("marimo");
+        let home_dir = tmp.join("isolated_env").join("h");
         fs::create_dir_all(&cfg_dir).unwrap();
+        fs::create_dir_all(&home_dir).unwrap();
         fs::write(cfg_dir.join("marimo.toml"), "[display]\ntheme = \"dark\"\n").unwrap();
-        fs::write(cfg_dir.join(".launcher_config_version"), "4").unwrap();
+        fs::write(home_dir.join(CUSTOM_CSS_FILENAME), "/* old v5 css */").unwrap();
+        fs::write(cfg_dir.join(".launcher_config_version"), "5").unwrap();
 
-        let dirs = ensure_isolated_dirs(&tmp, false).expect("upgrade to v5 failed");
+        let dirs = ensure_isolated_dirs(&tmp, false).expect("upgrade to v6 failed");
         let css_path = dirs.home.join(CUSTOM_CSS_FILENAME);
         assert!(
             css_path.is_file(),
@@ -564,7 +587,18 @@ mod tests {
         );
         assert!(
             cfg_dir.join("marimo.toml.bak").is_file(),
-            "v4 config should be backed up"
+            "previous config should be backed up"
+        );
+        assert!(
+            dirs.home
+                .join(format!("{CUSTOM_CSS_FILENAME}.bak"))
+                .is_file(),
+            "previous custom css should be backed up"
+        );
+        assert!(
+            fs::read_to_string(&css_path)
+                .unwrap()
+                .contains("1.15625rem")
         );
         assert!(
             fs::read_to_string(cfg_dir.join("marimo.toml"))

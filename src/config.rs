@@ -6,11 +6,11 @@ use std::{
     process::Command,
 };
 
-const CONFIG_SCHEMA_VERSION: &str = "6";
+const CONFIG_SCHEMA_VERSION: &str = "7";
 
 const CUSTOM_CSS_FILENAME: &str = "marimo_custom.css";
 
-const DEFAULT_MARIMO_TOML: &str = r#"# Isolated config managed by marimo-portable-launcher (schema v6 - high-DPI 18.5px Thai/DataFrame output)
+const DEFAULT_MARIMO_TOML: &str = r#"# Isolated config managed by marimo-portable-launcher (schema v7 - 20px Thai/DataFrame output)
 # ไม่ยุ่งกับ ~/.marimo.toml หรือ Environment ของเครื่องหลัก
 
 [display]
@@ -59,23 +59,28 @@ preset = "default"
 manager = "pip"
 "#;
 
-const DEFAULT_CUSTOM_CSS: &str = r#"/* Isolated custom output styles managed by marimo-portable-launcher (schema v6 - High-DPI 18.5px)
- * ปรับขนาดฟอนต์และระยะบรรทัดของตาราง DataFrame และ Output ให้ใหญ่ชัดเจนสำหรับจอความละเอียดสูง (รองรับสระภาษาไทย)
- * แก้ไขไฟล์นี้เพิ่มเติมได้เอง หรือรีเซ็ตกลับค่าเริ่มต้นด้วย: marimo-portable-launcher --reset-config
+const DEFAULT_CUSTOM_CSS: &str = r#"/* Isolated custom output styles managed by marimo-portable-launcher (schema v7 - 20px Output)
+ * ปรับขนาดฟอนต์ได้ทันทีโดยแก้ตัวแปรใน :root ด้านล่างแล้วกด Refresh หน้าเว็บ (ไม่ต้อง Build ใหม่)
+ * หรือรีเซ็ตกลับค่าเริ่มต้นด้วย: marimo-portable-launcher --reset-config
  */
 
-/* 1. ตาราง DataFrame (<marimo-table>): ขยายฟอนต์ 18.5px (toolbar/dtype 16px) และความสูงแถวไม่ให้สระภาษาไทยเบียด */
+:root {
+  --mpl-output-font-size: 20px;    /* ขนาดฟอนต์หลักของตาราง DataFrame และ Output */
+  --mpl-toolbar-font-size: 16.5px; /* ขนาดฟอนต์แถบเครื่องมือตาราง, ชนิดข้อมูล (str/i64), Footer และแถบ SQL */
+}
+
+/* 1. ตาราง DataFrame (<marimo-table>): ขยายฟอนต์ 20px และความสูงแถวไม่ให้สระภาษาไทยเบียด */
 marimo-table {
-  --text-xs: 1rem;
+  --text-xs: var(--mpl-toolbar-font-size, 16.5px);
   --text-xs--line-height: 1.5;
-  --text-sm: 1.0625rem;
+  --text-sm: 17.5px;
   --text-sm--line-height: 1.55;
 }
 
 marimo-table input[aria-label="Search table"] {
   height: auto;
-  min-height: 2.15rem;
-  font-size: 1rem;
+  min-height: 2.25rem;
+  font-size: var(--mpl-toolbar-font-size, 16.5px);
   line-height: 1.5;
   padding-top: 0.25rem;
   padding-bottom: 0.25rem;
@@ -83,51 +88,51 @@ marimo-table input[aria-label="Search table"] {
 
 marimo-table [part="table-wrapper"] button.text-xs {
   height: auto;
-  min-height: 2rem;
+  min-height: 2.1rem;
   padding-top: 0.25rem;
   padding-bottom: 0.25rem;
 }
 
 marimo-table [part="table-wrapper"] table {
-  font-size: 1.15625rem;
+  font-size: var(--mpl-output-font-size, 20px);
 }
 
 marimo-table [part="table-wrapper"] thead th {
-  font-size: 1.15625rem;
+  font-size: var(--mpl-output-font-size, 20px);
   line-height: 1.5;
-  padding-top: 0.55rem;
-  padding-bottom: 0.55rem;
+  padding-top: 0.6rem;
+  padding-bottom: 0.6rem;
 }
 
 marimo-table [part="table-wrapper"] thead th .text-muted-foreground {
-  font-size: 1rem;
+  font-size: var(--mpl-toolbar-font-size, 16.5px);
   line-height: 1.4;
 }
 
 marimo-table [part="table-wrapper"] tbody tr:not([data-virtual-spacer]) {
   height: auto;
-  min-height: 2.65rem;
+  min-height: 2.85rem;
 }
 
 marimo-table [part="table-wrapper"] tbody td {
-  font-size: 1.15625rem;
+  font-size: var(--mpl-output-font-size, 20px);
   line-height: 1.6;
-  padding-top: 0.5rem;
-  padding-bottom: 0.5rem;
-  padding-left: 0.75rem;
-  padding-right: 0.75rem;
-  max-width: 420px;
+  padding-top: 0.55rem;
+  padding-bottom: 0.55rem;
+  padding-left: 0.8rem;
+  padding-right: 0.8rem;
+  max-width: 460px;
 }
 
 marimo-table [part="table-footer"] {
-  font-size: 1rem;
-  padding-top: 0.55rem;
+  font-size: var(--mpl-toolbar-font-size, 16.5px);
+  padding-top: 0.6rem;
   padding-bottom: 0.45rem;
 }
 
 /* 2. พื้นที่แสดง Output ทั่วไป (Markdown, print/stdout, JSON, etl.cols(), ตาราง HTML) */
 .output-area {
-  font-size: 1.15625rem;
+  font-size: var(--mpl-output-font-size, 20px);
   line-height: 1.65;
 }
 
@@ -138,13 +143,13 @@ marimo-table [part="table-footer"] {
 .output-area code,
 .console-output-area,
 .console-output-area pre {
-  font-size: 1.15625rem;
+  font-size: var(--mpl-output-font-size, 20px);
   line-height: 1.65;
 }
 
 .output-area table.dataframe,
 .output-area .markdown table {
-  font-size: 1.15625rem;
+  font-size: var(--mpl-output-font-size, 20px);
   line-height: 1.6;
 }
 
@@ -152,14 +157,14 @@ marimo-table [part="table-footer"] {
 .output-area table.dataframe td,
 .output-area .markdown table th,
 .output-area .markdown table td {
-  padding: 0.5rem 0.75rem;
+  padding: 0.55rem 0.8rem;
 }
 
 /* 3. แถบล่างของเซลล์ SQL (Output variable, DuckDB engine, Hide output) */
 .marimo-cell .cm-panel-bottom {
-  --text-xs: 1rem;
+  --text-xs: var(--mpl-toolbar-font-size, 16.5px);
   --text-xs--line-height: 1.5;
-  font-size: 1rem;
+  font-size: var(--mpl-toolbar-font-size, 16.5px);
 }
 "#;
 
@@ -598,7 +603,7 @@ mod tests {
         assert!(
             fs::read_to_string(&css_path)
                 .unwrap()
-                .contains("1.15625rem")
+                .contains("--mpl-output-font-size: 20px;")
         );
         assert!(
             fs::read_to_string(cfg_dir.join("marimo.toml"))
